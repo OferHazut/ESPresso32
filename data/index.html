@@ -76,16 +76,16 @@
       </div>
     </section>
 
-    <!-- Pressure sensing/monitoring disabled for now — re-enable by uncommenting
-         this section and setting PRESSURE_ENABLED = true in app.js
     <section class="sensor-section">
       <h2>Pressure</h2>
       <p id="pressureStatus" class="status">Waiting for telemetry...</p>
+      <label>Avg window (s)
+        <input id="pressureAvgWindow" type="number" min="0.1" max="30" step="0.1" value="1" style="width:5em">
+      </label>
       <div class="chart-wrap">
         <canvas id="pressureChart"></canvas>
       </div>
     </section>
-    -->
 
 
     <p id="meta" class="meta">Waiting for telemetry…</p>

@@ -24,9 +24,9 @@ bool PressureSensor::begin() {
 
 const PressureTelemetry& PressureSensor::telemetry() const { return latest_; }
 
-float PressureSensor::adcToBar(int rawAdc) {
-  // ADC value → voltage at ESP32 pin
-  const float pinVoltage = (rawAdc / 4095.0f) * 3.3f;
+float PressureSensor::adcToBar(float pinMilliVolts) {
+  // Calibrated pin voltage (eFuse-corrected by analogReadMilliVolts)
+  const float pinVoltage = pinMilliVolts / 1000.0f;
 
   // Undo voltage divider to get actual sensor output
   const float sensorVoltage = pinVoltage / dividerRatio_;
@@ -39,8 +39,12 @@ float PressureSensor::adcToBar(int rawAdc) {
 }
 
 bool PressureSensor::readReading(float& readingOut) {
-  const int rawAdc = analogRead(adcPin_);
-  const float bar = adcToBar(rawAdc);
+  // ESP32 ADC is noisy and nonlinear: oversample 16x on the calibrated
+  // millivolt path; the median filter in BaseSensor then rejects outliers.
+  constexpr int kOversample = 16;
+  uint32_t sumMv = 0;
+  for (int i = 0; i < kOversample; ++i) sumMv += analogReadMilliVolts(adcPin_);
+  const float bar = adcToBar(static_cast<float>(sumMv) / kOversample);
 
   if (std::isnan(bar)) {
     latest_.valid = false;
@@ -68,6 +72,9 @@ void PressureSensor::onReadSuccess(float reading,
   }
 
   if (++readCount_ % 20 == 0) {
+    if (latest_.voltage < 0.3f) {
+      Serial.println("WARN: Pressure sensor voltage < 0.3 V (below 0.5 V sensor minimum) - check wiring/power/divider");
+    }
     Serial.printf("Pressure: %.2f bar | Median: %.2f bar | Sensor: %.3f V (%d samples)\n",
                   latest_.bar, latest_.medianBar, latest_.voltage, latest_.sampleCount);
   }

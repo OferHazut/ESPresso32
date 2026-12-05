@@ -9,7 +9,7 @@ class PressureSensor : public BaseSensor {
  public:
   static constexpr int kDefaultAdcPin = 4;  // ADC1_CH3 on ESP32-S3
   static constexpr unsigned long kDefaultSampleIntervalMs = 50;  // 20 Hz
-  static constexpr int kDefaultMedianWindow = 10;
+  static constexpr int kDefaultMedianWindow = 20;
 
   // Transducer: 0.5–4.5 V maps to 0–maxBar (before voltage divider)
   static constexpr float kSensorMinV = 0.5f;
@@ -37,7 +37,7 @@ class PressureSensor : public BaseSensor {
   void onReadFailure() override;
 
  private:
-  float adcToBar(int rawAdc);
+  float adcToBar(float pinMilliVolts);
 
   int adcPin_;
   float maxBar_;

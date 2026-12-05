@@ -1,6 +1,4 @@
-// Pressure sensing/monitoring disabled for now (hardware not connected).
-// Flip to true and uncomment the pressure <section> in index.html to re-enable.
-var PRESSURE_ENABLED = false;
+var PRESSURE_ENABLED = true;
 
 var tempStatusEl = document.getElementById("tempStatus");
 var pidDiagStatusEl = document.getElementById("pidDiagStatus");
@@ -132,7 +130,8 @@ var pressureChart = PRESSURE_ENABLED ? new Chart(document.getElementById("pressu
     labels: [],
     datasets: [
       { label: "Raw bar", data: [], borderColor: "#2563eb", borderWidth: 1.5, tension: 0.2, pointRadius: 0 },
-      { label: "Median bar", data: [], borderColor: "#7c3aed", borderWidth: 2, tension: 0.2, pointRadius: 0 }
+      { label: "Median bar", data: [], borderColor: "#7c3aed", borderWidth: 2, tension: 0.2, pointRadius: 0 },
+      { label: "Avg bar", data: [], borderColor: "#dc2626", borderWidth: 3, tension: 0.2, pointRadius: 0 }
     ]
   },
   options: pressureChartOpts
@@ -223,19 +222,39 @@ function updatePidStatusBadges(pidEnabled, integratorEnabled) {
   }
 }
 
+var pressureAvgEl = document.getElementById("pressureAvgWindow");
+try { var savedAvg = localStorage.getItem("pressureAvgWindow"); if (savedAvg && pressureAvgEl) pressureAvgEl.value = savedAvg; } catch (e) {}
+if (pressureAvgEl) pressureAvgEl.addEventListener("input", function () {
+  try { localStorage.setItem("pressureAvgWindow", pressureAvgEl.value); } catch (e) {}
+  renderPressure(cachedPressurePts);
+});
+
+// Trailing time-window average of raw bar; appended to each point as p[3].
+function withAvg(pts) {
+  var winMs = Math.max(0.1, parseFloat(pressureAvgEl.value) || 1) * 1000;
+  var out = [], start = 0, sum = 0;
+  for (var i = 0; i < pts.length; i++) {
+    sum += pts[i][1];
+    while (pts[i][0] - pts[start][0] > winMs) sum -= pts[start++][1];
+    out.push([pts[i][0], pts[i][1], pts[i][2], sum / (i - start + 1)]);
+  }
+  return out;
+}
+
 function renderPressure(pts) {
   if (!PRESSURE_ENABLED || !pts || pts.length === 0) return;
-  var slice = windowSlice(pts);
+  var slice = windowSlice(withAvg(pts));
   if (slice.length === 0) return;
 
   pressureChart.data.labels = timeLabels(slice);
   pressureChart.data.datasets[0].data = slice.map(function (p) { return p[1]; });
   pressureChart.data.datasets[1].data = slice.map(function (p) { return p[2]; });
+  pressureChart.data.datasets[2].data = slice.map(function (p) { return p[3]; });
   pressureChart.update();
 
   var latest2 = slice[slice.length - 1];
   pressureStatusEl.textContent =
-    "Pressure " + latest2[1].toFixed(2) + " bar | Median " + latest2[2].toFixed(2) + " bar";
+    "Pressure " + latest2[1].toFixed(2) + " bar | Median " + latest2[2].toFixed(2) + " bar | Avg " + latest2[3].toFixed(2) + " bar";
 }
 
 historyLenEl.addEventListener("input", function () {
