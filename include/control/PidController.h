@@ -6,12 +6,12 @@
 
 class PidController {
  public:
-  static constexpr float kDefaultKp = 4.0f;
-  static constexpr float kDefaultKi = 0.02f;
-  static constexpr float kDefaultKd = 50.0f;
+  static constexpr float kDefaultKp = 8.5f;
+  static constexpr float kDefaultKi = 0.04f;
+  static constexpr float kDefaultKd = 120.0f;
   static constexpr float kOutputMin = 0.0f;
   static constexpr float kOutputMax = 100.0f;
-  static constexpr int kDefaultDerivativeN = LinearDerivativeFilter::kDefaultN;
+  static constexpr int kDefaultDerivativeN = 15;
   static constexpr int kMaxDerivativeN = LinearDerivativeFilter::kMaxN;
   // Caps the time delta used for integral/derivative math. Bounds the
   // one-shot integral jump after any stall (sensor fault, blocking flash

@@ -11,9 +11,8 @@
 #include "server/TelemetryServer.h"
 
 namespace {
-// Pressure sensing/monitoring is disabled for now (hardware not connected).
-// Flip to true to re-enable — code is otherwise untouched.
-constexpr bool kPressureEnabled = false;
+// Pressure sensing/monitoring (sensor on ADC pin via 2/3 divider).
+constexpr bool kPressureEnabled = true;
 
 // Watchdog settings.
 constexpr int kTaskWdtTimeoutSec = 8;
