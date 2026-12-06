@@ -22,6 +22,7 @@ var pidDerivativeIntervalEl = document.getElementById("pidDerivativeInterval");
 var pidDcCapEl = document.getElementById("pidDcCap");
 var pidDcCapDisableSlopeEl = document.getElementById("pidDcCapDisableSlope");
 var pidDcCapDisableHoldEl = document.getElementById("pidDcCapDisableHold");
+var pidBaselineEl = document.getElementById("pidBaseline");
 var pidApplyEl = document.getElementById("pidApply");
 var pidResetEl = document.getElementById("pidReset");
 var pidStatusLabelEl = document.getElementById("pidStatusLabel");
@@ -39,7 +40,7 @@ var sensorLatencyReadoutEl = document.getElementById("sensorLatencyReadout");
 var dirtyFields = new Set();
 [
   "pidKp", "pidKi", "pidKd", "pidWindow", "pidDerivativeK", "pidDerivativeSource", "pidDerivativeInterval", "pidDcCap",
-  "pidDcCapDisableSlope", "pidDcCapDisableHold",
+  "pidDcCapDisableSlope", "pidDcCapDisableHold", "pidBaseline",
   "ssrSetpoint", "sensorSampleInterval", "sensorMedianWindow"
 ].forEach(function (id) {
   var el = document.getElementById(id);
@@ -305,7 +306,7 @@ ssrSetpointEl.addEventListener("input", function () {
   clearTimeout(ssrSetpointTimer);
   ssrSetpointTimer = setTimeout(function () {
     var sp = parseFloat(ssrSetpointEl.value);
-    if (isNaN(sp) || sp < 0 || sp > 160) return;
+    if (isNaN(sp) || sp < 0 || sp > 145) return;
     fetch("/api/ssr", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -327,6 +328,8 @@ pidApplyEl.addEventListener("click", function () {
   var dcCap = parseFloat(pidDcCapEl.value);
   var dcCapDisableSlope = parseFloat(pidDcCapDisableSlopeEl.value);
   var dcCapDisableHoldMs = parseInt(pidDcCapDisableHoldEl.value);
+  var baselinePct = parseFloat(pidBaselineEl.value);
+  if (isNaN(baselinePct) || baselinePct < 0 || baselinePct > 50) return;
   if (isNaN(kp) || isNaN(ki) || isNaN(kd) || isNaN(windowMs) || isNaN(derivativeN) || isNaN(derivativeIntervalMs) || isNaN(dcCap) ||
       isNaN(dcCapDisableSlope) || isNaN(dcCapDisableHoldMs)) return;
   if (kp < 0 || ki < 0 || kd < 0 || windowMs < 250 || derivativeN < 2 || derivativeN > 50 ||
@@ -338,11 +341,12 @@ pidApplyEl.addEventListener("click", function () {
     body: "kp=" + kp + "&ki=" + ki + "&kd=" + kd + "&window_ms=" + windowMs +
       "&derivative_k=" + derivativeN + "&derivative_source=" + derivativeSource +
       "&derivative_interval_ms=" + derivativeIntervalMs + "&dc_cap_percent=" + dcCap +
-      "&dc_cap_disable_slope=" + dcCapDisableSlope + "&dc_cap_disable_hold_ms=" + dcCapDisableHoldMs
+      "&dc_cap_disable_slope=" + dcCapDisableSlope + "&dc_cap_disable_hold_ms=" + dcCapDisableHoldMs +
+      "&baseline_pct=" + baselinePct
   }).then(function (res) {
     if (res.ok) {
       ["pidKp", "pidKi", "pidKd", "pidWindow", "pidDerivativeK", "pidDerivativeSource", "pidDerivativeInterval", "pidDcCap",
-       "pidDcCapDisableSlope", "pidDcCapDisableHold"].forEach(function (id) {
+       "pidDcCapDisableSlope", "pidDcCapDisableHold", "pidBaseline"].forEach(function (id) {
         dirtyFields.delete(id);
       });
     }
@@ -375,13 +379,30 @@ pidResetEl.addEventListener("click", function () {
   });
 });
 
+// Matches the Window slider's max (600 s); older cached points are dropped.
+var MAX_HISTORY_MS = 600000;
+
+// Fetches only points newer than the cache's last timestamp and appends them.
+// The device reports its clock ("now"); if that is behind our last point it
+// rebooted (millis() restarted), so the cache is discarded and refilled.
+async function fetchHistory(url, cache) {
+  var since = cache && cache.length ? cache[cache.length - 1][0] : 0;
+  var res = await fetch(url + "?since=" + since);
+  if (!res.ok) throw new Error(res.statusText);
+  var data = await res.json();
+  var pts = data.points || [];
+  if (!cache || !cache.length || data.now < since) return pts;
+  cache = cache.concat(pts);
+  var cutoff = cache[cache.length - 1][0] - MAX_HISTORY_MS;
+  var firstKept = 0;
+  while (firstKept < cache.length && cache[firstKept][0] < cutoff) firstKept++;
+  return firstKept ? cache.slice(firstKept) : cache;
+}
+
 async function refresh() {
   try {
-    var res = await fetch("/api/temperature/history");
-    if (!res.ok) throw new Error(res.statusText);
-    var data = await res.json();
-    if (data.points && data.points.length > 0) {
-      cachedTempPts = data.points;
+    cachedTempPts = await fetchHistory("/api/temperature/history", cachedTempPts);
+    if (cachedTempPts.length > 0) {
       renderTemp(cachedTempPts);
       renderPidDiag(cachedTempPts);
     } else {
@@ -396,6 +417,7 @@ async function refresh() {
     if (ssrRes.ok) {
       var ssrData = await ssrRes.json();
       updateSsrIndicator(ssrData.on, ssrData.pid_output);
+      if (ssrData.over_temp) ssrLabelEl.textContent = "OVER-TEMP: heater off";
       if (isFresh(ssrSetpointEl, "ssrSetpoint")) {
         ssrSetpointEl.value = ssrData.setpoint;
       }
@@ -430,6 +452,9 @@ async function refresh() {
       }
       if (isFresh(pidDcCapDisableHoldEl, "pidDcCapDisableHold") && pidData.dc_cap_disable_hold_ms !== undefined) {
         pidDcCapDisableHoldEl.value = pidData.dc_cap_disable_hold_ms;
+      }
+      if (isFresh(pidBaselineEl, "pidBaseline") && pidData.baseline_pct !== undefined) {
+        pidBaselineEl.value = pidData.baseline_pct;
       }
       if (pidData.pid_enabled !== undefined && pidData.integrator_enabled !== undefined) {
         updatePidStatusBadges(pidData.pid_enabled, pidData.integrator_enabled);
@@ -467,11 +492,8 @@ async function refresh() {
 
   if (PRESSURE_ENABLED) {
     try {
-      var res2 = await fetch("/api/pressure/history");
-      if (!res2.ok) throw new Error(res2.statusText);
-      var data2 = await res2.json();
-      if (data2.points && data2.points.length > 0) {
-        cachedPressurePts = data2.points;
+      cachedPressurePts = await fetchHistory("/api/pressure/history", cachedPressurePts);
+      if (cachedPressurePts.length > 0) {
         renderPressure(cachedPressurePts);
       } else {
         pressureStatusEl.textContent = "Collecting data…";

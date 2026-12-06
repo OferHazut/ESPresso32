@@ -4,6 +4,7 @@
 #include <memory>
 
 #include "config/AppConfig.h"
+#include "control/ControlLock.h"
 #include "control/ReadyIndicator.h"
 #include "control/SsrController.h"
 #include "sensing/PressureSensor.h"
@@ -19,6 +20,10 @@ constexpr int kTaskWdtTimeoutSec = 8;
 constexpr unsigned long kPidStuckResetMs = 20UL * 60UL * 1000UL;  // 20 minutes
 constexpr float kPidStuckTempMarginC = 8.0f;  // if current temp remains this far below setpoint
 
+// Control loop cadence and priority (loop() runs at priority 1 on the same core).
+constexpr uint32_t kControlPeriodMs = 10;
+constexpr UBaseType_t kControlTaskPriority = 3;
+
 AppConfig gConfig;
 std::unique_ptr<TemperatureSensor> gTemperatureSensor;
 std::unique_ptr<PressureSensor> gPressureSensor;
@@ -27,6 +32,8 @@ std::unique_ptr<ReadyIndicator> gReadyIndicator;
 std::unique_ptr<TelemetryServer> gTelemetryServer;
 unsigned long gPidStuckSinceMs = 0;
 }  // namespace
+
+void controlTask(void*);
 
 void setup() {
   Serial.begin(115200);
@@ -74,6 +81,7 @@ void setup() {
   gSsrController->setDerivativeIntervalMs(gConfig.pid.derivativeIntervalMs);
   gSsrController->setDcCapDisableSlopeCPerSec(gConfig.pid.dcCapDisableSlopeCPerSec);
   gSsrController->setDcCapDisableHoldMs(gConfig.pid.dcCapDisableHoldMs);
+  gSsrController->setBaselinePct(gConfig.pid.baselinePct);
   // Explicit, self-documenting: guarantees a clean integrator/derivative
   // state on every boot, independent of how the controller was constructed.
   gSsrController->resetPid();
@@ -107,6 +115,12 @@ void setup() {
     Serial.println("INFO: Pressure sensor disabled (kPressureEnabled = false)");
   }
 
+  // Start control before WiFi so the heater is regulated during the (up to
+  // 20 s) connect.
+  xTaskCreatePinnedToCore(controlTask, "control", 8192, nullptr, kControlTaskPriority,
+                          nullptr, ARDUINO_RUNNING_CORE);
+  Serial.println("INFO: Control task started");
+
   if (gConfig.server.enabled) {
     gTelemetryServer.reset(new TelemetryServer(gConfig.wifi.ssid.c_str(),
                                                gConfig.wifi.password.c_str(),
@@ -123,43 +137,50 @@ void setup() {
   }
 }
 
-void loop() {
-  const unsigned long now = millis();
-  const bool newSample = gTemperatureSensor ? gTemperatureSensor->update(now) : false;
-  if (gSsrController && gTemperatureSensor) {
-    const bool valid = gTemperatureSensor->telemetry().valid;
-    const float filteredC = valid ? gTemperatureSensor->lastFilteredC() : NAN;
-    gSsrController->update(filteredC, gTemperatureSensor->lastProbeC(), newSample, now);
-    if (gReadyIndicator) {
+// Runs every kControlPeriodMs on its own task, pinned to the Arduino core
+// at a higher priority than loop(): web requests (history streaming, flash
+// writes of the config) can no longer delay sampling or SSR switching.
+void controlTask(void*) {
+  esp_task_wdt_add(nullptr);
+  TickType_t lastWake = xTaskGetTickCount();
+  for (;;) {
+    {
+      ControlLock lock;
+      const unsigned long now = millis();
+      const bool newSample = gTemperatureSensor->update(now);
+      const bool valid = gTemperatureSensor->telemetry().valid;
+      const float filteredC = valid ? gTemperatureSensor->lastFilteredC() : NAN;
+      gSsrController->update(filteredC, gTemperatureSensor->lastProbeC(), newSample, now);
       gReadyIndicator->update(filteredC, gSsrController->setpoint(), now);
+      if (kPressureEnabled) {
+        gPressureSensor->update(now);
+      }
+
+      const auto& telemetry = gTemperatureSensor->telemetry();
+      if (telemetry.valid && !std::isnan(telemetry.filteredC) &&
+          gSsrController->pidOutput() >= 99.5f &&
+          telemetry.filteredC <= gSsrController->setpoint() - kPidStuckTempMarginC) {
+        if (gPidStuckSinceMs == 0) {
+          gPidStuckSinceMs = now;
+        } else if (now - gPidStuckSinceMs >= kPidStuckResetMs) {
+          Serial.println("ERROR: PID stuck at 100% with temperature far below setpoint; restarting");
+          delay(100);
+          esp_restart();
+        }
+      } else {
+        gPidStuckSinceMs = 0;
+      }
     }
+    esp_task_wdt_reset();
+    vTaskDelayUntil(&lastWake, pdMS_TO_TICKS(kControlPeriodMs));
   }
-  if (kPressureEnabled && gPressureSensor) {
-    gPressureSensor->update(now);
-  }
+}
+
+void loop() {
   if (gTelemetryServer) {
     gTelemetryServer->update();
     gTelemetryServer->handleClient();
   }
-
-  if (gSsrController && gTemperatureSensor) {
-    const auto& telemetry = gTemperatureSensor->telemetry();
-    const float pidOutput = gSsrController->pidOutput();
-    if (telemetry.valid && !std::isnan(telemetry.filteredC) &&
-        pidOutput >= 99.5f &&
-        telemetry.filteredC <= gSsrController->setpoint() - kPidStuckTempMarginC) {
-      if (gPidStuckSinceMs == 0) {
-        gPidStuckSinceMs = now;
-      } else if (now - gPidStuckSinceMs >= kPidStuckResetMs) {
-        Serial.println("ERROR: PID stuck at 100% with temperature far below setpoint; restarting");
-        delay(100);
-        esp_restart();
-      }
-    } else {
-      gPidStuckSinceMs = 0;
-    }
-  }
-
   esp_task_wdt_reset();
-  delay(10);
+  delay(2);
 }

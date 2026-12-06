@@ -20,7 +20,7 @@ Firmware for an ESP32-S3-based PID temperature controller for an espresso machin
 - Drives a "ready" LED once the temperature has settled near setpoint.
 - Serves a live web dashboard (temperature/PID charts, history, CSV export) over WiFi, plus a JSON API.
 - Reads config (WiFi credentials, pin assignments, PID gains, etc.) from `config.yaml` on the device's SPIFFS filesystem at boot, falling back to compiled-in defaults.
-- Optional pressure sensing support (present in code, currently disabled — no sensor wired up).
+- Reads brew pressure from a 0–1.6 MPa analog transducer (after the pump) and charts raw, median and moving-average pressure on the dashboard — see [Pressure sensing](#pressure-sensing).
 
 ## Code layout
 
@@ -71,13 +71,59 @@ Built for a `4d_systems_esp32s3_gen4_r8n16` board. Default pin mapping (see `inc
 | MAX31855 CLK / CS / DO | 11 / 12 / 13 |
 | SSR control | 10 |
 | Ready LED | 2 |
-| Pressure ADC (optional, disabled by default) | 4 |
+| Pressure sensor signal (via 2/3 voltage divider) | 4 |
 
 Power to the machine itself is switched by a Switcher smart plug, so it can be turned on remotely from a phone before getting home — the controller then takes over boiler regulation once it's powered up.
 
 <p align="center">
   <img src="images/switcher.jpeg" alt="Switcher smart plug used to power the machine on remotely" width="300">
 </p>
+
+## Pressure sensing
+
+A 0–1.6 MPa (0–16 bar) transducer is teed into the line **after the pump** (between the pump outlet and the boiler), so it reads the pressure the pump delivers to the group.
+
+<p align="center">
+  <img src="images/pressure_sensor.jpeg" alt="Pressure transducer teed into the line after the Ulka pump, plumbed with push-in fittings and a 4/6mm tube" width="500">
+</p>
+
+### Wiring
+
+The transducer has three wires: **Vin (5V)**, **GND** and **Vout**. It outputs 0.5 V at 0 bar and 4.5 V at 16 bar, which is above the ESP32's 3.3 V ADC limit — so Vout goes through a 2/3 voltage divider before reaching the pin. **Never connect Vout straight to the ESP32.**
+
+```
+Sensor Vout ──[ R1 10k ]──┬─────────┬── GPIO4
+                          │         │
+                      [ R2 20k ]  [ C 30nF ]
+                          │         │
+                         GND ───────┘  (shared with the ESP32 and the sensor)
+```
+
+- R1 = 10 kΩ, R2 = 20 kΩ → R2 / (R1 + R2) = 0.667. 4.5 V → 3.0 V at the pin.
+- C = 30 nF from the pin to GND, in parallel with R2 (I used 3 × 10 nF in parallel; 100 nF would also work). With the divider's 6.7 kΩ source resistance that's a ~0.2 ms low-pass (~800 Hz): it filters ADC/electrical noise and steadies the ADC input, but is fast enough that real pump pulsation and pressure changes pass through.
+- The sensor and the ESP32 are both fed from the same 5V supply and share ground.
+- Set `pressure.divider_ratio` in `data/config.yaml` to your actual ratio (default `0.667`). `max_bar` is `16.0` for a 1.6 MPa sensor.
+
+**Sanity check:** with the sensor at atmospheric pressure, the divider output should be ≈ 0.33 V (sensor ≈ 0.5 V) and the reading ≈ 0 bar. Mine measured 0.32 V and averaged about −0.15 bar, within the sensor's zero tolerance. If you read exactly −2.00 bar / 0.000 V, the sensor isn't powered or its signal isn't reaching the pin — the serial log prints a `WARN` line in that case.
+
+Readings are gauge pressure (bar above atmospheric), the same scale espresso machines and OPV settings use. Each sample averages 16 calibrated ADC reads and goes through a 20-sample median; the dashboard adds an adjustable moving average. The raw line ripples by a few tenths of a bar — that's mostly real vibration-pump pulsation, not electrical noise.
+
+<p align="center">
+  <img src="images/pressure_chart.png" alt="Dashboard pressure chart: raw, median and 1 s moving average during a blind-basket test reaching about 9 bar" width="700">
+</p>
+<p align="center"><em>Blind-basket test after tuning the OPV: line pressure at rest (~1.2 bar), a ~9 bar plateau with the pump running, then a slow bleed-down. Blue is raw, purple the median, red the 1 s moving average.</em></p>
+
+### Plumbing
+
+I followed GaggiMate's approach and made a few ordering mistakes along the way — there are certainly more elegant ways to do this — but the chain that ended up working, from the pump outlet:
+
+1. A **1/8" brass tee (female–female–male)** inserted in the pump-to-boiler line.
+2. A **PL6-01 push-in elbow** (6mm tube ↔ 1/8" thread) screwed into the tee.
+3. A short **4mm ID / 6mm OD tube** between the push-in fittings.
+4. A **PLF6-02 push-in elbow** (6mm tube ↔ 1/4" female thread) on the sensor end.
+5. The **0–1.6 MPa pressure transducer**.
+
+Use PTFE tape on the threaded joints, and check for leaks with a blind basket before closing the machine — the line sees the full pump/OPV pressure. With a blind basket I used the readings to retune the OPV to about 9 bar.
 
 ## Bill of Materials
 
@@ -93,11 +139,21 @@ Power to the machine itself is switched by a Switcher smart plug, so it can be t
 - [FDD 1.25-250 connectors, 10 pairs](https://he.aliexpress.com/item/1005008784415035.html) — plus electrical cables and 5V charger for the main switch and board power
 - [Jumper wires, 10cm](https://he.aliexpress.com/item/4000203371860.html)
 - [Capacitors](https://he.aliexpress.com/item/1005006418528392.html) — placed one on the temperature probe for noise filtering
+- [220VAC to 5VDC power supply module](https://he.aliexpress.com/item/1005013286169141.html) — powers the ESP32 board and the pressure sensor
 
 ### Sensors
 
 - [M3 6×6.8mm bolt hex FTARB03 K-type thermocouple probe](https://he.aliexpress.com/item/1005004948080451.html) — fits the boiler opening
 - [MAX31855 thermocouple amplifier board](https://he.aliexpress.com/item/1005006635665601.html) — **note: I also bought a pre-assembled version with probe before finding the individual M3 probe that fits the boiler**
+
+### Pressure sensing & plumbing
+
+- [Pressure transducer 0–1.6 MPa, 5V, 0.5–4.5V output](https://he.aliexpress.com/item/1005005510454084.html) — three wires: Vin, GND, Vout. See [Pressure sensing](#pressure-sensing) for the divider
+- [Brass pipe fitting, female–female–male 1/8"](https://he.aliexpress.com/item/1005005102778043.html) — tee inserted after the pump
+- [PL6-01 push-in elbow fitting (6mm ↔ 1/8")](https://he.aliexpress.com/item/1005002233659076.html) — into the tee
+- PLF6-02 push-in elbow fitting (6mm ↔ 1/4" female) — on the sensor end
+- [Tube 4mm ID × 6mm OD](https://he.aliexpress.com/item/32890324491.html) — connects the push-in fittings
+- Voltage divider: 10 kΩ + 20 kΩ resistors, plus 30 nF (3 × 10 nF) across the 20 kΩ for filtering
 
 ### Main controller
 

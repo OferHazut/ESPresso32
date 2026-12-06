@@ -171,6 +171,43 @@ void test_parse_and_source_name() {
   TEST_ASSERT_EQUAL_STRING("filtered", PidController::sourceName(PidController::DerivativeSource::kFiltered));
 }
 
+void test_output_limit_prevents_windup() {
+  // Cap at 50%: with P alone already above the cap, the integral must not
+  // keep growing (conditional integration), so it is ready to act as soon as
+  // the temperature reaches setpoint instead of overshooting.
+  PidController pid(20.0f, 1.0f, 0.0f, 2);
+  pid.setOutputLimit(50.0f);
+  pid.compute(95.0f, 95.0f, 100.0f, 0);
+  for (unsigned long t = 1000; t <= 60000; t += 1000) {
+    float out = pid.compute(95.0f, 95.0f, 100.0f, t);  // P = 100 > cap
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 50.0f, out);
+  }
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, pid.iTerm());
+
+  // Integral alone is also clamped to the limit.
+  PidController pidI(0.0f, 10.0f, 0.0f, 2);
+  pidI.setOutputLimit(30.0f);
+  pidI.compute(0.0f, 0.0f, 100.0f, 0);
+  pidI.compute(0.0f, 0.0f, 100.0f, 1000);
+  TEST_ASSERT_FLOAT_WITHIN(1e-3f, 30.0f, pidI.iTerm());
+}
+
+void test_baseline_preloads_integrator() {
+  PidController pid(0.0f, 1.0f, 0.0f, 2);
+  pid.setBaselinePct(6.0f);
+  pid.reset();
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 6.0f, pid.iTerm());
+
+  // At setpoint (zero error) the output holds at the baseline.
+  pid.compute(100.0f, 100.0f, 100.0f, 0);
+  float out = pid.compute(100.0f, 100.0f, 100.0f, 1000);
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 6.0f, out);
+
+  pid.setIntegratorEnabled(false);
+  pid.resetIntegrator();
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 6.0f, pid.iTerm());
+}
+
 int main(int argc, char** argv) {
   UNITY_BEGIN();
   RUN_TEST(test_p_term_sign_and_magnitude);
@@ -185,5 +222,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_update_derivative_only_warms_filter_before_compute);
   RUN_TEST(test_update_derivative_only_respects_interval);
   RUN_TEST(test_parse_and_source_name);
+  RUN_TEST(test_output_limit_prevents_windup);
+  RUN_TEST(test_baseline_preloads_integrator);
   return UNITY_END();
 }

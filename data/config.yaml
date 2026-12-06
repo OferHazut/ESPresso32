@@ -38,3 +38,4 @@ pid:
   derivative_interval_ms: 1000
   dc_cap_disable_slope: -1.00
   dc_cap_disable_hold_ms: 3000
+  baseline_pct: 5.0

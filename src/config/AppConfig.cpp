@@ -168,6 +168,10 @@ bool AppConfig::applyValue(const String& section, const String& key, const Strin
       pid.dcCapDisableHoldMs = std::strtoul(normalized.c_str(), nullptr, 10);
       return true;
     }
+    if (key == "baseline_pct") {
+      pid.baselinePct = normalized.toFloat();
+      return true;
+    }
     return false;
   }
 
@@ -223,6 +227,7 @@ bool AppConfig::saveToYaml(const char* path) {
   file.printf("  dc_cap_percent: %.1f\n", pid.dcCapPercent);
   file.printf("  dc_cap_disable_slope: %.2f\n", pid.dcCapDisableSlopeCPerSec);
   file.printf("  dc_cap_disable_hold_ms: %lu\n", pid.dcCapDisableHoldMs);
+  file.printf("  baseline_pct: %.1f\n", pid.baselinePct);
 
   file.close();
 
