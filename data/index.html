@@ -25,7 +25,7 @@
         </div>
         <a id="downloadCsv" class="download-btn" href="/api/temperature/history.csv" download="temperature_history.csv">Download CSV</a>
         <div class="ssr-controls">
-          <label>Setpoint&nbsp;<input type="number" id="ssrSetpoint" value="80" min="0" max="160" step="0.5" />&nbsp;&deg;C</label>
+          <label>Setpoint&nbsp;<input type="number" id="ssrSetpoint" value="80" min="0" max="145" step="0.5" />&nbsp;&deg;C</label>
           <span id="ssrIndicator" class="ssr-dot ssr-off"></span>
           <span id="ssrLabel" class="ssr-label">SSR off</span>
           <span id="pidOutput" class="pid-output">PID 0%</span>
@@ -46,6 +46,7 @@
           <label>DC Cap&nbsp;<input type="number" id="pidDcCap" value="50" min="1" max="100" step="1" />&nbsp;%</label>
           <label title="When the temperature slope stays below this value (deg C/sec, negative) for at least the hold time below, the DC cap is bypassed (full output allowed) to recover quickly from a fast drop.">Cap-off slope&nbsp;<input type="number" id="pidDcCapDisableSlope" value="-1.0" min="-20" max="0" step="0.1" />&nbsp;°C/s</label>
           <label>Cap-off hold&nbsp;<input type="number" id="pidDcCapDisableHold" value="3000" min="0" max="60000" step="500" />&nbsp;ms</label>
+          <label title="Steady-state duty the integrator starts from instead of 0: the power that replaces idle heat loss at setpoint. Measure it as the average duty after 10+ minutes holding setpoint with no shots.">Baseline&nbsp;<input type="number" id="pidBaseline" value="5" min="0" max="50" step="0.5" />&nbsp;%</label>
           <button id="pidApply">Apply</button>
           <button id="pidReset" class="btn-secondary" title="Clear accumulated integral/derivative memory without changing tunings">Reset memory</button>
           <div class="pid-status">

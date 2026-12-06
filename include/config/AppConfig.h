@@ -51,6 +51,10 @@ class AppConfig {
     // the PID can recover quickly from a fast drop (e.g. a flush).
     float dcCapDisableSlopeCPerSec = DcCapOverride::kDefaultThresholdCPerSec;
     unsigned long dcCapDisableHoldMs = DcCapOverride::kDefaultHoldMs;
+    // Steady-state duty (%) the integrator is preloaded with. ~5% is a guess
+    // at a Silvia's idle loss (~50 W of a ~1 kW element); measure yours as
+    // the average duty after 10+ minutes holding setpoint with no shots.
+    float baselinePct = 5.0f;
   };
 
   struct PressureConfig {

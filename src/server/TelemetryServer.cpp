@@ -6,7 +6,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <esp_heap_caps.h>
+
+#include "control/ControlLock.h"
 
 TelemetryServer::TelemetryServer(const char* ssid,
                                  const char* password,
@@ -158,6 +161,7 @@ void TelemetryServer::handleTemperatureApi() {
 }
 
 void TelemetryServer::update() {
+  ControlLock lock;  // snapshot controller/sensor state consistently
   const TemperatureTelemetry& t = sensor_.telemetry();
   if (history_ && t.valid && t.timestamp != lastRecordedTimestamp_ && !std::isnan(t.filteredC)) {
     lastRecordedTimestamp_ = t.timestamp;
@@ -177,15 +181,36 @@ void TelemetryServer::update() {
   }
 }
 
+unsigned long TelemetryServer::sinceArg() {
+  return server_.hasArg("since") ? std::strtoul(server_.arg("since").c_str(), nullptr, 10) : 0;
+}
+
+// Number of most-recent ring-buffer entries with timestamp > since, at most
+// maxCount. Timestamps increase monotonically, so walk back from the newest.
+template <typename TimestampAt>
+int TelemetryServer::countNewerThan(unsigned long since, int count, int head,
+                                    TimestampAt timestampAt, int maxCount) {
+  int n = 0;
+  while (n < count && n < maxCount &&
+         timestampAt((head - 1 - n + kHistorySize) % kHistorySize) > since) {
+    n++;
+  }
+  return n;
+}
+
 void TelemetryServer::handleTemperatureHistory() {
   server_.setContentLength(CONTENT_LENGTH_UNKNOWN);
   server_.send(200, "application/json", "");
-  server_.sendContent("{\"interval\":250,\"points\":[");
+  char head[64];
+  snprintf(head, sizeof(head), "{\"interval\":250,\"now\":%lu,\"points\":[", millis());
+  server_.sendContent(head);
 
-  const int oldest = (historyCount_ < kHistorySize) ? 0 : historyHead_;
-  // Stream only the most-recent N points — see kMaxHistoryPointsPerResponse.
-  const int count = std::min(historyCount_, kMaxHistoryPointsPerResponse);
-  const int start = (oldest + (historyCount_ - count)) % kHistorySize;
+  // Stream only points newer than ?since= (the client's last timestamp),
+  // capped to the most-recent N — see kMaxHistoryPointsPerResponse.
+  const int count = countNewerThan(sinceArg(), historyCount_, historyHead_,
+                                   [this](int i) { return history_[i].timestamp; },
+                                   kMaxHistoryPointsPerResponse);
+  const int start = (historyHead_ - count + kHistorySize) % kHistorySize;
   char batch[2048];
   int pos = 0;
 
@@ -273,20 +298,25 @@ void TelemetryServer::handlePressureApi() {
 void TelemetryServer::handlePressureHistory() {
   server_.setContentLength(CONTENT_LENGTH_UNKNOWN);
   server_.send(200, "application/json", "");
-  server_.sendContent("{\"interval\":50,\"points\":[");
+  char head[64];
+  snprintf(head, sizeof(head), "{\"interval\":50,\"now\":%lu,\"points\":[", millis());
+  server_.sendContent(head);
 
-  const int start = (pressureHistoryCount_ < kHistorySize) ? 0 : pressureHistoryHead_;
+  const int count = countNewerThan(sinceArg(), pressureHistoryCount_, pressureHistoryHead_,
+                                   [this](int i) { return pressureHistory_[i].timestamp; },
+                                   kHistorySize);
+  const int start = (pressureHistoryHead_ - count + kHistorySize) % kHistorySize;
   char batch[2048];
   int pos = 0;
 
-  for (int i = 0; i < pressureHistoryCount_; i++) {
+  for (int i = 0; i < count; i++) {
     const int idx = (start + i) % kHistorySize;
     pos += snprintf(batch + pos, sizeof(batch) - pos, "%s[%lu,%.2f,%.2f]",
                     i > 0 ? "," : "",
                     pressureHistory_[idx].timestamp,
                     pressureHistory_[idx].bar,
                     pressureHistory_[idx].medianBar);
-    if (pos > static_cast<int>(sizeof(batch)) - 80 || i == pressureHistoryCount_ - 1) {
+    if (pos > static_cast<int>(sizeof(batch)) - 80 || i == count - 1) {
       server_.sendContent(batch, pos);
       pos = 0;
     }
@@ -300,23 +330,27 @@ void TelemetryServer::handleSsrApi() {
   if (server_.method() == HTTP_POST) {
     if (server_.hasArg("setpoint")) {
       const float sp = server_.arg("setpoint").toFloat();
-      if (sp >= 0.0f && sp <= 160.0f) {
-        ssr_.setSetpoint(sp);
+      if (sp >= 0.0f && sp <= SsrController::kMaxSetpointC) {
+        {
+          ControlLock lock;
+          ssr_.setSetpoint(sp);
+        }
         config_.ssr.setpointC = sp;
         config_.saveToYaml();
       } else {
-        server_.send(400, "text/plain", "setpoint out of range (0-160)");
+        server_.send(400, "text/plain", "setpoint out of range (0-145)");
         return;
       }
     }
   }
 
-  char payload[96];
+  char payload[128];
   snprintf(payload, sizeof(payload),
-           "{\"on\":%s,\"setpoint\":%.1f,\"pid_output\":%.1f}",
+           "{\"on\":%s,\"setpoint\":%.1f,\"pid_output\":%.1f,\"over_temp\":%s}",
            ssr_.isOn() ? "true" : "false",
            ssr_.setpoint(),
-           ssr_.pidOutput());
+           ssr_.pidOutput(),
+           ssr_.isOverTemp() ? "true" : "false");
   server_.send(200, "application/json", payload);
 }
 
@@ -327,6 +361,7 @@ void TelemetryServer::handlePidApi() {
       // touching tunings (e.g. to recover from a wound-up integral holding
       // the output near 100% after a long cold-start or setpoint jump —
       // a small Ki makes that wind-up slow to clear on its own).
+      ControlLock lock;
       ssr_.resetPid();
     } else {
       float kp = ssr_.kp();
@@ -338,6 +373,8 @@ void TelemetryServer::handlePidApi() {
       unsigned long derivativeIntervalMs = ssr_.derivativeIntervalMs();
       float dcCapDisableSlope = ssr_.dcCapDisableSlopeCPerSec();
       unsigned long dcCapDisableHoldMs = ssr_.dcCapDisableHoldMs();
+      float baselinePct = ssr_.baselinePct();
+      if (server_.hasArg("baseline_pct")) baselinePct = server_.arg("baseline_pct").toFloat();
       if (server_.hasArg("kp")) kp = server_.arg("kp").toFloat();
       if (server_.hasArg("ki")) ki = server_.arg("ki").toFloat();
       if (server_.hasArg("kd")) kd = server_.arg("kd").toFloat();
@@ -378,23 +415,31 @@ void TelemetryServer::handlePidApi() {
           derivativeIntervalMs > 10000 ||
           dcCapDisableSlope < -20.0f || dcCapDisableSlope > 0.0f ||
           dcCapDisableHoldMs > 60000 ||
+          !(baselinePct >= 0.0f && baselinePct <= 50.0f) ||
           !derivativeSourceValid) {
         server_.send(400, "text/plain",
                      "out of range (kp 0-100, ki 0-10, kd 0-1000, window_ms 250-10000, "
                      "derivative_k 2-50, derivative_source raw|filtered, dc_cap_percent 1-100, "
                      "derivative_interval_ms 0-10000, dc_cap_disable_slope -20-0, "
-                     "dc_cap_disable_hold_ms 0-60000)");
+                     "dc_cap_disable_hold_ms 0-60000, baseline_pct 0-50)");
         return;
       }
 
-      ssr_.setPidTunings(kp, ki, kd);
-      ssr_.setWindowMs(windowMs);
-      ssr_.setDerivativeN(derivativeN);
-      ssr_.setDerivativeSource(derivativeSource);
-      ssr_.setDerivativeIntervalMs(derivativeIntervalMs);
-      ssr_.setDcCapPercent(dcCapPercent);
-      ssr_.setDcCapDisableSlopeCPerSec(dcCapDisableSlope);
-      ssr_.setDcCapDisableHoldMs(dcCapDisableHoldMs);
+      {
+        ControlLock lock;
+        // Baseline before setPidTunings: its reset() preloads the integrator
+        // with the new baseline.
+        ssr_.setBaselinePct(baselinePct);
+        ssr_.setPidTunings(kp, ki, kd);
+        ssr_.setWindowMs(windowMs);
+        ssr_.setDerivativeN(derivativeN);
+        ssr_.setDerivativeSource(derivativeSource);
+        ssr_.setDerivativeIntervalMs(derivativeIntervalMs);
+        ssr_.setDcCapPercent(dcCapPercent);
+        ssr_.setDcCapDisableSlopeCPerSec(dcCapDisableSlope);
+        ssr_.setDcCapDisableHoldMs(dcCapDisableHoldMs);
+      }
+      config_.pid.baselinePct = baselinePct;
       config_.pid.kp = kp;
       config_.pid.ki = ki;
       config_.pid.kd = kd;
@@ -409,14 +454,14 @@ void TelemetryServer::handlePidApi() {
     }
   }
 
-  char payload[400];
+  char payload[448];
   snprintf(payload, sizeof(payload),
            "{\"kp\":%.3f,\"ki\":%.3f,\"kd\":%.3f,\"output\":%.1f,"
            "\"window_ms\":%lu,\"derivative_k\":%d,\"derivative_source\":\"%s\","
            "\"derivative_interval_ms\":%lu,"
            "\"dc_cap_percent\":%.1f,"
            "\"dc_cap_disable_slope\":%.2f,\"dc_cap_disable_hold_ms\":%lu,"
-           "\"dc_cap_bypassed\":%s,"
+           "\"dc_cap_bypassed\":%s,\"baseline_pct\":%.1f,"
            "\"pid_enabled\":%s,\"integrator_enabled\":%s,"
            "\"error\":%.2f,\"d_term\":%.1f,\"slope_c_per_sec\":%.3f}",
            ssr_.kp(), ssr_.ki(), ssr_.kd(), ssr_.pidOutput(),
@@ -424,7 +469,7 @@ void TelemetryServer::handlePidApi() {
            ssr_.derivativeIntervalMs(),
            ssr_.dcCapPercent(),
            ssr_.dcCapDisableSlopeCPerSec(), ssr_.dcCapDisableHoldMs(),
-           ssr_.isDcCapBypassed() ? "true" : "false",
+           ssr_.isDcCapBypassed() ? "true" : "false", ssr_.baselinePct(),
            ssr_.isPidEnabled() ? "true" : "false",
            ssr_.isIntegratorEnabled() ? "true" : "false",
            ssr_.pidError(), ssr_.pidDTerm(), ssr_.pidSlopeCPerSec());
@@ -448,8 +493,11 @@ void TelemetryServer::handleSensorApi() {
       return;
     }
 
-    sensor_.setSampleIntervalMs(sampleIntervalMs);
-    sensor_.setMedianWindow(medianWindow);
+    {
+      ControlLock lock;
+      sensor_.setSampleIntervalMs(sampleIntervalMs);
+      sensor_.setMedianWindow(medianWindow);
+    }
     config_.temperature.sampleIntervalMs = sampleIntervalMs;
     config_.temperature.medianWindow = medianWindow;
     config_.saveToYaml();

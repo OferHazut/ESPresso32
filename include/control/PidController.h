@@ -55,8 +55,21 @@ class PidController {
   // Control integrator behavior: set whether integrator should accumulate or reset
   void setIntegratorEnabled(bool enabled) { integratorEnabled_ = enabled; }
   bool isIntegratorEnabled() const { return integratorEnabled_; }
-  // Reset integrator only (used when disabling integrator)
-  void resetIntegrator() { integral_ = 0.0f; }
+  // Reset integrator to the baseline (used when disabling integrator).
+  void resetIntegrator() { integral_ = std::clamp(baselinePct_, kOutputMin, outputLimit_); }
+
+  // Steady-state duty (%) the integrator starts from instead of 0: roughly
+  // the power that replaces idle heat loss at setpoint. Lets the boiler sit
+  // on a constant low power instead of the integrator re-learning it from
+  // zero after every reset.
+  float baselinePct() const { return baselinePct_; }
+  void setBaselinePct(float pct) { baselinePct_ = pct; }
+
+  // Upper output bound (e.g. the duty cap). The integral is clamped to it and
+  // stops integrating while the output is saturated (conditional
+  // integration), so a cap applied downstream can no longer wind it up.
+  float outputLimit() const { return outputLimit_; }
+  void setOutputLimit(float limit) { outputLimit_ = std::clamp(limit, kOutputMin, kOutputMax); }
 
   float kp() const { return kp_; }
   float ki() const { return ki_; }
@@ -105,4 +118,6 @@ class PidController {
   unsigned long lastDerivPushMs_;
   bool derivStarted_;
   float lastDPerSec_;
+  float baselinePct_ = 0.0f;
+  float outputLimit_ = kOutputMax;
 };

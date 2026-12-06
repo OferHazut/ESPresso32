@@ -68,6 +68,9 @@ class TelemetryServer {
   void handleSensorApi();
   void handleNotFound();
   void serveFile(const char* path, const char* contentType);
+  unsigned long sinceArg();
+  template <typename TimestampAt>
+  int countNewerThan(unsigned long since, int count, int head, TimestampAt timestampAt, int maxCount);
 
   const char* ssid_;
   const char* password_;

@@ -19,6 +19,15 @@ class SsrController {
   static constexpr float kTempThresholdC = 20.0f;
   static constexpr float kIntegratorRangeC = 5.0f;
   static constexpr float kDefaultDcCapPercent = 50.0f;
+  // Software over-temperature cutoff, independent of the PID: above this the
+  // SSR is forced off and latched until the probe cools below
+  // kOverTempCutoffC - kOverTempHysteresisC. Sits above steam temperature
+  // (~140 C) and below the Silvia's ~165 C safety thermostat — which stays
+  // the hardware backstop (software can't help a shorted SSR).
+  static constexpr float kOverTempCutoffC = 155.0f;
+  static constexpr float kOverTempHysteresisC = 10.0f;
+  // Highest setpoint accepted, kept below the cutoff's release point.
+  static constexpr float kMaxSetpointC = kOverTempCutoffC - kOverTempHysteresisC;
 
   explicit SsrController(int pin = kDefaultPin,
                          float setpointC = kDefaultSetpointC,
@@ -36,6 +45,7 @@ class SsrController {
   void update(float filteredTempC, float rawTempC, bool hasNewSample, unsigned long nowMs);
 
   bool isOn() const { return on_; }
+  bool isOverTemp() const { return overTemp_; }
   float setpoint() const { return setpointC_; }
   float pidOutput() const { return pid_.output(); }
   void setSetpoint(float c) { setpointC_ = c; }
@@ -53,6 +63,11 @@ class SsrController {
   // temperature caught up. Ki being small makes that wind-up slow to clear
   // on its own; this gives an immediate way out.
   void resetPid() { pid_.reset(); }
+
+  // Steady-state duty (%) the integrator is preloaded with — see
+  // PidController::setBaselinePct.
+  float baselinePct() const { return pid_.baselinePct(); }
+  void setBaselinePct(float pct) { pid_.setBaselinePct(pct); }
 
   unsigned long windowMs() const { return windowMs_; }
   void setWindowMs(unsigned long ms) { windowMs_ = ms; }
@@ -108,4 +123,5 @@ class SsrController {
   bool pidEnabled_ = false;
   float dcCapPercent_ = kDefaultDcCapPercent;
   DcCapOverride dcCapOverride_;
+  bool overTemp_ = false;
 };

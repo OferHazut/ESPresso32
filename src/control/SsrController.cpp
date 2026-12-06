@@ -1,5 +1,6 @@
 #include "control/SsrController.h"
 
+#include <algorithm>
 #include <cmath>
 
 SsrController::SsrController(int pin, float setpointC, unsigned long windowMs,
@@ -26,6 +27,27 @@ void SsrController::update(float filteredTempC, float rawTempC, bool hasNewSampl
 
   const unsigned long now = nowMs;
 
+  // Over-temperature cutoff, checked before anything else. Uses the hotter of
+  // the raw and filtered readings so filter lag can't delay the trip.
+  const float hottestC = std::isnan(rawTempC) ? filteredTempC : std::max(filteredTempC, rawTempC);
+  if (!overTemp_ && hottestC >= kOverTempCutoffC) {
+    overTemp_ = true;
+    Serial.printf("ERROR: Over-temperature %.1f C >= %.1f C; heater forced off until below %.1f C\n",
+                  hottestC, kOverTempCutoffC, kOverTempCutoffC - kOverTempHysteresisC);
+  } else if (overTemp_ && hottestC < kOverTempCutoffC - kOverTempHysteresisC) {
+    overTemp_ = false;
+    pid_.reset();
+    Serial.println("INFO: Over-temperature cleared; heater control resumed");
+  }
+  if (overTemp_) {
+    if (on_) {
+      on_ = false;
+      digitalWrite(pin_, LOW);
+    }
+    lockedOnTimeMs_ = 0;
+    return;
+  }
+
   // Determine if PID should be enabled: when temp >= setpoint - kTempThresholdC
   // When PID is off (temp < setpoint - 20°C), use 100% DC
   const float tempThreshold = setpointC_ - kTempThresholdC;
@@ -44,10 +66,19 @@ void SsrController::update(float filteredTempC, float rawTempC, bool hasNewSampl
       pid_.updateDerivativeOnly(filteredTempC, rawTempC, now);
     }
   } else {
-    // PID enabled: compute the control output on fresh samples only; otherwise
-    // hold the last output (the window/lock logic below only samples this once
-    // per windowMs_ anyway).
+    // Cap duty cycle to dcCapPercent_ when PID is on, unless the temperature
+    // has been falling fast enough for long enough to warrant a quick
+    // recovery (e.g. after a flush) — see DcCapOverride. The cap is the PID's
+    // own output limit, so its integrator knows about it and can't wind up
+    // against it.
+    const bool bypassCap = dcCapOverride_.update(pid_.derivativePerSec(), now);
+    pid_.setOutputLimit(bypassCap ? PidController::kOutputMax : dcCapPercent_);
+
+    // Compute the control output on fresh samples only; otherwise hold the
+    // last output (the window/lock logic below only samples this once per
+    // windowMs_ anyway).
     duty = hasNewSample ? pid_.compute(filteredTempC, rawTempC, setpointC_, now) : pid_.output();
+    duty = std::min(duty, pid_.outputLimit());
 
     // Determine if integrator should be active: only when temp is within ±5°C of setpoint
     const float integratorMinTemp = setpointC_ - kIntegratorRangeC;
@@ -60,14 +91,6 @@ void SsrController::update(float filteredTempC, float rawTempC, bool hasNewSampl
         // When exiting integrator range, reset the integrator to prevent windup
         pid_.resetIntegrator();
       }
-    }
-
-    // Cap duty cycle to dcCapPercent_ when PID is on, unless the temperature
-    // has been falling fast enough for long enough to warrant a quick
-    // recovery (e.g. after a flush) — see DcCapOverride.
-    const bool bypassCap = dcCapOverride_.update(pid_.derivativePerSec(), now);
-    if (!bypassCap && duty > dcCapPercent_) {
-      duty = dcCapPercent_;
     }
   }
 

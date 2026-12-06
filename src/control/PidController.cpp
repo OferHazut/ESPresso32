@@ -58,22 +58,32 @@ float PidController::compute(float filteredInput, float rawInput, float setpoint
   lastError_ = error;
   lastPTerm_ = kp_ * error;
 
-  // Integral with clamping anti-windup. Only accumulate if integratorEnabled.
-  if (integratorEnabled_) {
-    integral_ = std::clamp(integral_ + ki_ * error * dt, kOutputMin, kOutputMax);
-  }
-
   const float dPerSec = updateDerivative(derivInput, nowMs);
   const float dTerm = -kd_ * dPerSec;
   lastDTerm_ = dTerm;
 
+  // Integral with anti-windup: integrate only until P+I+D reaches the output
+  // bound in the error's direction, never further — and never move the
+  // integral the wrong way because of that bound. Then clamp to the output
+  // range. Only accumulate if integratorEnabled.
+  if (integratorEnabled_) {
+    const float candidate = integral_ + ki_ * error * dt;
+    const float pd = lastPTerm_ + dTerm;
+    if (error >= 0.0f) {
+      integral_ = std::max(integral_, std::min(candidate, outputLimit_ - pd));
+    } else {
+      integral_ = std::min(integral_, std::max(candidate, kOutputMin - pd));
+    }
+    integral_ = std::clamp(integral_, kOutputMin, outputLimit_);
+  }
+
   const float raw = lastPTerm_ + integral_ + dTerm;
-  output_ = std::clamp(raw, kOutputMin, kOutputMax);
+  output_ = std::clamp(raw, kOutputMin, outputLimit_);
   return output_;
 }
 
 void PidController::reset() {
-  integral_ = 0.0f;
+  resetIntegrator();
   output_ = 0.0f;
   initialized_ = false;
   lastDPerSec_ = 0.0f;
