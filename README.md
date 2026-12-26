@@ -127,42 +127,44 @@ Use PTFE tape on the threaded joints, and check for leaks with a blind basket be
 
 ## Bill of Materials
 
+> **Tip:** search for each part independently on AliExpress to find a better price. The links below are examples, and listings, sellers and prices change.
+
 ### Insulation & thermal materials
 
-- [Noise insulation foam 50cm × 200cm × 5mm](https://he.aliexpress.com/item/1005007864118122.html) — **aluminum foil backing caused electrical shorts; had to peel it off. Look for an alternative product without foil.** Size was more than enough
-- [Red silicone closed-cell heat insulation for boiler, 250mm × 250mm × 3mm, up to 250°C](https://he.aliexpress.com/item/1005007139747645.html) — **rated for boiler temperatures; 3mm thickness (could try 2mm for easier fitting in some areas)**
-- [Silicone heat insulation mat, 200mm × 250mm × 5mm](https://he.aliexpress.com/item/1005009325127764.html)  **rated for boiler temperatures**
-- [Vinyl film, 50cm × 152cm](https://he.aliexpress.com/item/1005010632259965.html) — to wrap the machine from the outside, was quite easy to apply, **size is more than enough**
+- [Noise insulation foam 50cm × 200cm × 5mm](https://www.aliexpress.com/item/1005007864118122.html) — **aluminum foil backing caused electrical shorts; had to peel it off. Look for an alternative product without foil.** Size was more than enough
+- [Red silicone closed-cell heat insulation for boiler, 250mm × 250mm × 3mm, up to 250°C](https://www.aliexpress.com/item/1005007139747645.html) — **rated for boiler temperatures; 3mm thickness (could try 2mm for easier fitting in some areas)**
+- [Silicone heat insulation mat, 200mm × 250mm × 5mm](https://www.aliexpress.com/item/1005009325127764.html)  **rated for boiler temperatures**
+- [Vinyl film, 50cm × 152cm](https://www.aliexpress.com/item/1005010632259965.html) — to wrap the machine from the outside, was quite easy to apply, **size is more than enough**
 
 ### Electrical components & wiring
 
-- [FDD 1.25-250 connectors, 10 pairs](https://he.aliexpress.com/item/1005008784415035.html) — plus electrical cables and 5V charger for the main switch and board power
-- [Jumper wires, 10cm](https://he.aliexpress.com/item/4000203371860.html)
-- [Capacitors](https://he.aliexpress.com/item/1005006418528392.html) — placed one on the temperature probe for noise filtering
-- [220VAC to 5VDC power supply module](https://he.aliexpress.com/item/1005013286169141.html) — powers the ESP32 board and the pressure sensor
+- [FDD 1.25-250 connectors, 10 pairs](https://www.aliexpress.com/item/1005008784415035.html) — plus electrical cables and 5V charger for the main switch and board power
+- [Jumper wires, 10cm](https://www.aliexpress.com/item/4000203371860.html)
+- [Capacitors](https://www.aliexpress.com/item/1005006418528392.html) — placed one on the temperature probe for noise filtering
+- [220VAC to 5VDC power supply module](https://www.aliexpress.com/item/1005013286169141.html) — powers the ESP32 board and the pressure sensor
 
 ### Sensors
 
-- [M3 6×6.8mm bolt hex FTARB03 K-type thermocouple probe](https://he.aliexpress.com/item/1005004948080451.html) — fits the boiler opening
-- [MAX31855 thermocouple amplifier board](https://he.aliexpress.com/item/1005006635665601.html) — **note: I also bought a pre-assembled version with probe before finding the individual M3 probe that fits the boiler**
+- [M3 6×6.8mm bolt hex FTARB03 K-type thermocouple probe](https://www.aliexpress.com/item/1005004948080451.html) — fits the boiler opening
+- [MAX31855 thermocouple amplifier board](https://www.aliexpress.com/item/1005006635665601.html) — **note: I also bought a pre-assembled version with probe before finding the individual M3 probe that fits the boiler**
 
 ### Pressure sensing & plumbing
 
-- [Pressure transducer 0–1.6 MPa, 5V, 0.5–4.5V output](https://he.aliexpress.com/item/1005005510454084.html) — three wires: Vin, GND, Vout. See [Pressure sensing](#pressure-sensing) for the divider
-- [Brass pipe fitting, female–female–male 1/8"](https://he.aliexpress.com/item/1005005102778043.html) — tee inserted after the pump
-- [PL6-01 push-in elbow fitting (6mm ↔ 1/8")](https://he.aliexpress.com/item/1005002233659076.html) — into the tee
+- [Pressure transducer 0–1.6 MPa, 5V, 0.5–4.5V output](https://www.aliexpress.com/item/1005005510454084.html) — three wires: Vin, GND, Vout. See [Pressure sensing](#pressure-sensing) for the divider
+- [Brass pipe fitting, female–female–male 1/8"](https://www.aliexpress.com/item/1005005102778043.html) — tee inserted after the pump
+- [PL6-01 push-in elbow fitting (6mm ↔ 1/8")](https://www.aliexpress.com/item/1005002233659076.html) — into the tee
 - PLF6-02 push-in elbow fitting (6mm ↔ 1/4" female) — on the sensor end
-- [Tube 4mm ID × 6mm OD](https://he.aliexpress.com/item/32890324491.html) — connects the push-in fittings
+- [Tube 4mm ID × 6mm OD](https://www.aliexpress.com/item/32890324491.html) — connects the push-in fittings
 - Voltage divider: 10 kΩ + 20 kΩ resistors, plus 30 nF (3 × 10 nF) across the 20 kΩ for filtering
 
 ### Main controller
 
-- [ESP32-S3 N16R8 board](https://he.aliexpress.com/item/1005008201847680.html) — built for 4d_systems_esp32s3_gen4_r8n16
+- [ESP32-S3 N16R8 board](https://www.aliexpress.com/item/1005008201847680.html) — built for 4d_systems_esp32s3_gen4_r8n16
 
 ### SSR & boiler
 
-- [SSR 40DA solid-state relay](https://he.aliexpress.com/item/1005005943909513.html) — drives the heating element
-- Optional: [Red O-rings for Rancilio boiler, OD 82mm × 3.5mm, 5pcs](https://he.aliexpress.com/item/1005005409190788.html) — **these fit properly in case you open the boiler for cleaning and need to replace the original one** 
+- [SSR 40DA solid-state relay](https://www.aliexpress.com/item/1005005943909513.html) — drives the heating element
+- Optional: [Red O-rings for Rancilio boiler, OD 82mm × 3.5mm, 5pcs](https://www.aliexpress.com/item/1005005409190788.html) — **these fit properly in case you open the boiler for cleaning and need to replace the original one** 
 
 ## Development
 
