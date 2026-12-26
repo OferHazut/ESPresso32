@@ -52,11 +52,14 @@ void test_nan_temperature_resets_and_turns_off() {
   r.update(100.0f, 100.0f, 0);
   TEST_ASSERT_TRUE(r.update(100.0f, 100.0f, 5000));
 
-  TEST_ASSERT_FALSE(r.update(NAN, 100.0f, 5100));
+  // A brief dropout is ignored; one longer than kDropoutMs turns ready off.
+  TEST_ASSERT_TRUE(r.update(NAN, 100.0f, 5100));
+  TEST_ASSERT_TRUE(r.update(100.0f, 100.0f, 5200));
+  TEST_ASSERT_FALSE(r.update(NAN, 100.0f, 6300));
 
   // Re-entering the band requires the full hold time again.
-  TEST_ASSERT_FALSE(r.update(100.0f, 100.0f, 6000));
-  TEST_ASSERT_TRUE(r.update(100.0f, 100.0f, 11000));
+  TEST_ASSERT_FALSE(r.update(100.0f, 100.0f, 7000));
+  TEST_ASSERT_TRUE(r.update(100.0f, 100.0f, 12000));
 }
 
 int main(int argc, char** argv) {

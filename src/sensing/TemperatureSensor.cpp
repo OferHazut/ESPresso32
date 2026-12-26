@@ -84,7 +84,6 @@ void TemperatureSensor::onReadSuccess(float reading,
   latest_.timestamp = timestampMs;
   latest_.probeC = lastProbeC_;
   latest_.internalC = lastInternalC_;
-  latest_.compensatedC = lastProbeC_;  // chip already compensates
   latest_.medianC = median;
   latest_.filteredC = filteredC_;
   latest_.sampleCount = sampleCount;

@@ -1,508 +1,275 @@
-var PRESSURE_ENABLED = true;
+var $ = function (id) { return document.getElementById(id); };
+var pidForm = $("pidForm");
+var sensorForm = $("sensorForm");
+var setpointEl = $("ssrSetpoint");
+var historyLenEl = $("historyLen");
+var pressureAvgEl = $("pressureAvgWindow");
 
-var tempStatusEl = document.getElementById("tempStatus");
-var pidDiagStatusEl = document.getElementById("pidDiagStatus");
-var pressureStatusEl = PRESSURE_ENABLED ? document.getElementById("pressureStatus") : null;
-var metaEl = document.getElementById("meta");
-var historyLenEl = document.getElementById("historyLen");
-var historyLenValEl = document.getElementById("historyLenVal");
-var yMinEl = document.getElementById("yMin");
-var yMaxEl = document.getElementById("yMax");
-var ssrSetpointEl = document.getElementById("ssrSetpoint");
-var ssrDotEl = document.getElementById("ssrIndicator");
-var ssrLabelEl = document.getElementById("ssrLabel");
-var pidOutputEl = document.getElementById("pidOutput");
-var pidKpEl = document.getElementById("pidKp");
-var pidKiEl = document.getElementById("pidKi");
-var pidKdEl = document.getElementById("pidKd");
-var pidWindowEl = document.getElementById("pidWindow");
-var pidDerivativeKEl = document.getElementById("pidDerivativeK");
-var pidDerivativeSourceEl = document.getElementById("pidDerivativeSource");
-var pidDerivativeIntervalEl = document.getElementById("pidDerivativeInterval");
-var pidDcCapEl = document.getElementById("pidDcCap");
-var pidDcCapDisableSlopeEl = document.getElementById("pidDcCapDisableSlope");
-var pidDcCapDisableHoldEl = document.getElementById("pidDcCapDisableHold");
-var pidBaselineEl = document.getElementById("pidBaseline");
-var pidApplyEl = document.getElementById("pidApply");
-var pidResetEl = document.getElementById("pidReset");
-var pidStatusLabelEl = document.getElementById("pidStatusLabel");
-var integratorStatusLabelEl = document.getElementById("integratorStatusLabel");
-var dcCapBypassLabelEl = document.getElementById("dcCapBypassLabel");
-var slopeReadoutEl = document.getElementById("slopeReadout");
-var sensorSampleIntervalEl = document.getElementById("sensorSampleInterval");
-var sensorMedianWindowEl = document.getElementById("sensorMedianWindow");
-var sensorApplyEl = document.getElementById("sensorApply");
-var sensorLatencyReadoutEl = document.getElementById("sensorLatencyReadout");
+// --- Settings fields -------------------------------------------------------
+// Every field's `name` is its API key, so forms post and fill themselves. A
+// field stays dirty from its first edit until its Apply succeeds, so the
+// periodic refresh never overwrites an edit in progress.
+var dirty = new Set();
+document.addEventListener("input", function (e) { if (e.target.name) dirty.add(e.target.name); });
 
-// Fields the user can edit. A field stays "dirty" from the moment it's
-// edited until the corresponding Apply succeeds, so a periodic refresh()
-// can never clobber an in-progress edit (even after the field loses focus).
-var dirtyFields = new Set();
-[
-  "pidKp", "pidKi", "pidKd", "pidWindow", "pidDerivativeK", "pidDerivativeSource", "pidDerivativeInterval", "pidDcCap",
-  "pidDcCapDisableSlope", "pidDcCapDisableHold", "pidBaseline",
-  "ssrSetpoint", "sensorSampleInterval", "sensorMedianWindow"
-].forEach(function (id) {
-  var el = document.getElementById(id);
-  var markDirty = function () { dirtyFields.add(id); };
-  el.addEventListener("input", markDirty);
-  el.addEventListener("change", markDirty);
-});
-
-function isFresh(el, id) {
-  return document.activeElement !== el && !dirtyFields.has(id);
-}
-
-var baseScaleX = { ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } };
-
-var tempChartOpts = {
-  responsive: true,
-  maintainAspectRatio: false,
-  animation: false,
-  scales: {
-    x: baseScaleX,
-    y: { beginAtZero: false, min: -10, max: 200, position: "left" },  // updated live by Y-axis inputs
-    yDuty: {
-      beginAtZero: true, min: 0, max: 100, position: "right",
-      grid: { drawOnChartArea: false },
-      title: { display: true, text: "Duty %" }
-    }
-  }
-};
-
-var pressureChartOpts = {
-  responsive: true,
-  maintainAspectRatio: false,
-  animation: false,
-  scales: {
-    x: baseScaleX,
-    y: { beginAtZero: false }
-  }
-};
-
-var tempChart = new Chart(document.getElementById("tempChart"), {
-  type: "line",
-  data: {
-    labels: [],
-    datasets: [
-      // `order` controls draw order: lower values are drawn last (on top).
-      // Probe (raw, noisiest) sits at the back; Filtered is in front.
-      { label: "Probe °C", data: [], borderColor: "#d97706", borderWidth: 1.5, tension: 0.2, pointRadius: 0, order: 3 },
-      { label: "Median °C", data: [], borderColor: "#3b82f6", borderWidth: 1.5, tension: 0.2, pointRadius: 0, order: 2 },
-      { label: "Filtered °C", data: [], borderColor: "#0f766e", borderWidth: 2, tension: 0.2, pointRadius: 0, order: 1 },
-      { label: "Duty %", data: [], borderColor: "#9333ea", borderWidth: 1.5, tension: 0.1, pointRadius: 0, yAxisID: "yDuty", order: 4 }
-    ]
-  },
-  options: tempChartOpts
-});
-
-var pidDiagChartOpts = {
-  responsive: true,
-  maintainAspectRatio: false,
-  animation: false,
-  scales: {
-    x: baseScaleX,
-    yError: { beginAtZero: false, position: "left", title: { display: true, text: "Error °C" } },
-    yTerms: {
-      beginAtZero: false, position: "right",
-      grid: { drawOnChartArea: false },
-      title: { display: true, text: "P / I / D terms (duty %)" }
-    }
-  }
-};
-
-var pidDiagChart = new Chart(document.getElementById("pidDiagChart"), {
-  type: "line",
-  data: {
-    labels: [],
-    datasets: [
-      { label: "Error °C", data: [], borderColor: "#dc2626", borderWidth: 1.5, tension: 0.2, pointRadius: 0, yAxisID: "yError" },
-      { label: "P term", data: [], borderColor: "#16a34a", borderWidth: 1.5, tension: 0.1, pointRadius: 0, yAxisID: "yTerms" },
-      { label: "I term", data: [], borderColor: "#d97706", borderWidth: 1.5, tension: 0.1, pointRadius: 0, yAxisID: "yTerms" },
-      { label: "D term", data: [], borderColor: "#2563eb", borderWidth: 1.5, tension: 0.1, pointRadius: 0, yAxisID: "yTerms" }
-    ]
-  },
-  options: pidDiagChartOpts
-});
-
-var pressureChart = PRESSURE_ENABLED ? new Chart(document.getElementById("pressureChart"), {
-  type: "line",
-  data: {
-    labels: [],
-    datasets: [
-      { label: "Raw bar", data: [], borderColor: "#2563eb", borderWidth: 1.5, tension: 0.2, pointRadius: 0 },
-      { label: "Median bar", data: [], borderColor: "#7c3aed", borderWidth: 2, tension: 0.2, pointRadius: 0 },
-      { label: "Avg bar", data: [], borderColor: "#dc2626", borderWidth: 3, tension: 0.2, pointRadius: 0 }
-    ]
-  },
-  options: pressureChartOpts
-}) : null;
-
-// Cached raw history from the server (full 30-second buffer).
-var cachedTempPts = null;
-var cachedPressurePts = null;
-
-function windowSlice(pts) {
-  var windowMs = parseInt(historyLenEl.value) * 1000;
-  var latestTs = pts[pts.length - 1][0];
-  return pts.filter(function (p) { return p[0] >= latestTs - windowMs; });
-}
-
-function timeLabels(pts) {
-  var latestTs = pts[pts.length - 1][0];
-  return pts.map(function (p) {
-    return ((p[0] - latestTs) / 1000).toFixed(1) + "s";
+function fill(form, data) {
+  Array.prototype.forEach.call(form.elements, function (el) {
+    if (el.name in data && !dirty.has(el.name) && document.activeElement !== el) el.value = data[el.name];
   });
 }
 
-function renderTemp(pts) {
-  if (!pts || pts.length === 0) return;
-  var slice = windowSlice(pts);
-  if (slice.length === 0) return;
-
-  tempChart.data.labels = timeLabels(slice);
-  tempChart.data.datasets[0].data = slice.map(function (p) { return p[1]; });
-  tempChart.data.datasets[1].data = slice.map(function (p) { return p[2]; });
-  tempChart.data.datasets[2].data = slice.map(function (p) { return p[3]; });
-  tempChart.data.datasets[3].data = slice.map(function (p) { return p[4]; });
-  tempChart.update();
-
-  var latest = slice[slice.length - 1];
-  var probeVals = slice.map(function (p) { return p[1]; });
-  var minT = Math.min.apply(null, probeVals);
-  var maxT = Math.max.apply(null, probeVals);
-  tempStatusEl.textContent =
-    "Probe " + latest[1].toFixed(1) + " °C" +
-    " | Median " + latest[2].toFixed(1) + " °C" +
-    " | Filtered " + latest[3].toFixed(1) + " °C" +
-    " | Window min " + minT.toFixed(1) + " / max " + maxT.toFixed(1) + " °C";
-  metaEl.textContent =
-    slice.length + " points shown | " + historyLenEl.value + "s window" +
-    " | Uptime " + Math.round(latest[0] / 1000) + "s";
+function post(url, body) {
+  return fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: body
+  });
 }
 
-function renderPidDiag(pts) {
-  if (!pts || pts.length === 0) return;
-  var slice = windowSlice(pts);
-  if (slice.length === 0) return;
-
-  // points are [timestamp, probe, median, filtered, duty, error, pTerm, iTerm, dTerm, pidEnabled, integratorEnabled]
-  pidDiagChart.data.labels = timeLabels(slice);
-  pidDiagChart.data.datasets[0].data = slice.map(function (p) { return p[5]; });
-  pidDiagChart.data.datasets[1].data = slice.map(function (p) { return p[6]; });
-  pidDiagChart.data.datasets[2].data = slice.map(function (p) { return p[7]; });
-  pidDiagChart.data.datasets[3].data = slice.map(function (p) { return p[8]; });
-  pidDiagChart.update();
-
-  var latest = slice[slice.length - 1];
-  pidDiagStatusEl.textContent =
-    "Error " + latest[5].toFixed(2) + " °C | P " + latest[6].toFixed(1) +
-    " | I " + latest[7].toFixed(1) + " | D " + latest[8].toFixed(1);
-
-  // Update PID and integrator status badges
-  updatePidStatusBadges(latest[9], latest[10]);
+// The device validates every value and answers 400 with the allowed ranges.
+function submitForm(form, url, onSaved) {
+  form.addEventListener("submit", async function (e) {
+    e.preventDefault();
+    var msg = form.querySelector(".msg");
+    var fields = Array.prototype.filter.call(form.elements, function (el) { return el.name; });
+    if (fields.some(function (el) { return el.value === ""; })) { msg.textContent = "Fill in every field."; return; }
+    try {
+      var res = await post(url, new URLSearchParams(new FormData(form)));
+      msg.textContent = res.ok ? "" : await res.text();
+      if (res.ok) {
+        fields.forEach(function (el) { dirty.delete(el.name); });
+        fill(form, await res.json());
+        if (onSaved) onSaved();
+      }
+    } catch (err) {
+      msg.textContent = "Couldn't reach the machine. Check WiFi and try again.";
+    }
+  });
 }
+submitForm(pidForm, "/api/pid");
+submitForm(sensorForm, "/api/sensor", updateLatency);
 
-function updatePidStatusBadges(pidEnabled, integratorEnabled) {
-  // Update PID status badge
-  if (pidEnabled) {
-    pidStatusLabelEl.textContent = "PID: ON";
-    pidStatusLabelEl.className = "pid-status-badge pid-on";
-  } else {
-    pidStatusLabelEl.textContent = "PID: OFF";
-    pidStatusLabelEl.className = "pid-status-badge pid-off";
-  }
-  
-  // Update integrator status badge
-  if (integratorEnabled) {
-    integratorStatusLabelEl.textContent = "Integrator: ON";
-    integratorStatusLabelEl.className = "pid-status-badge integrator-on";
-  } else {
-    integratorStatusLabelEl.textContent = "Integrator: OFF";
-    integratorStatusLabelEl.className = "pid-status-badge integrator-off";
-  }
-}
-
-var pressureAvgEl = document.getElementById("pressureAvgWindow");
-try { var savedAvg = localStorage.getItem("pressureAvgWindow"); if (savedAvg && pressureAvgEl) pressureAvgEl.value = savedAvg; } catch (e) {}
-if (pressureAvgEl) pressureAvgEl.addEventListener("input", function () {
-  try { localStorage.setItem("pressureAvgWindow", pressureAvgEl.value); } catch (e) {}
-  renderPressure(cachedPressurePts);
-});
-
-// Trailing time-window average of raw bar; appended to each point as p[3].
-function withAvg(pts) {
-  var winMs = Math.max(0.1, parseFloat(pressureAvgEl.value) || 1) * 1000;
-  var out = [], start = 0, sum = 0;
-  for (var i = 0; i < pts.length; i++) {
-    sum += pts[i][1];
-    while (pts[i][0] - pts[start][0] > winMs) sum -= pts[start++][1];
-    out.push([pts[i][0], pts[i][1], pts[i][2], sum / (i - start + 1)]);
-  }
-  return out;
-}
-
-function renderPressure(pts) {
-  if (!PRESSURE_ENABLED || !pts || pts.length === 0) return;
-  var slice = windowSlice(withAvg(pts));
-  if (slice.length === 0) return;
-
-  pressureChart.data.labels = timeLabels(slice);
-  pressureChart.data.datasets[0].data = slice.map(function (p) { return p[1]; });
-  pressureChart.data.datasets[1].data = slice.map(function (p) { return p[2]; });
-  pressureChart.data.datasets[2].data = slice.map(function (p) { return p[3]; });
-  pressureChart.update();
-
-  var latest2 = slice[slice.length - 1];
-  pressureStatusEl.textContent =
-    "Pressure " + latest2[1].toFixed(2) + " bar | Median " + latest2[2].toFixed(2) + " bar | Avg " + latest2[3].toFixed(2) + " bar";
-}
-
-historyLenEl.addEventListener("input", function () {
-  historyLenValEl.textContent = historyLenEl.value;
-  renderTemp(cachedTempPts);
-  renderPidDiag(cachedTempPts);
-  if (PRESSURE_ENABLED) renderPressure(cachedPressurePts);
-});
-
-function applyYAxis() {
-  var mn = parseFloat(yMinEl.value);
-  var mx = parseFloat(yMaxEl.value);
-  if (isNaN(mn) || isNaN(mx) || mn >= mx) return;
-  tempChart.options.scales.y.min = mn;
-  tempChart.options.scales.y.max = mx;
-  tempChart.update();
-}
-yMinEl.addEventListener("change", applyYAxis);
-yMaxEl.addEventListener("change", applyYAxis);
-
-// Updated whenever /api/pid responds — used to translate the live duty %
-// into an actual on-time, so you can see whether it's comfortably above
-// the polling/blocking floor (see PID tuning notes on minimum on-time).
-var lastKnownWindowMs = 3000;
-
-function updateLatencyReadout() {
-  var interval = parseFloat(sensorSampleIntervalEl.value);
-  var window = parseFloat(sensorMedianWindowEl.value);
-  if (isNaN(interval) || isNaN(window)) return;
-  sensorLatencyReadoutEl.textContent = "≈ " + Math.round(interval * window) + "ms latency";
-}
-sensorSampleIntervalEl.addEventListener("input", updateLatencyReadout);
-sensorMedianWindowEl.addEventListener("input", updateLatencyReadout);
-updateLatencyReadout();
-
-function updateSsrIndicator(on, pidOut) {
-  ssrDotEl.className = "ssr-dot " + (on ? "ssr-on" : "ssr-off");
-  ssrLabelEl.textContent = on ? "SSR on" : "SSR off";
-  if (pidOut !== undefined) {
-    var onTimeMs = Math.round(pidOut / 100 * lastKnownWindowMs);
-    pidOutputEl.textContent =
-      "PID " + pidOut.toFixed(1) + "% (" + onTimeMs + " / " + lastKnownWindowMs + " ms)";
-  }
-}
-
-var ssrSetpointTimer = null;
-ssrSetpointEl.addEventListener("input", function () {
-  clearTimeout(ssrSetpointTimer);
-  ssrSetpointTimer = setTimeout(function () {
-    var sp = parseFloat(ssrSetpointEl.value);
-    if (isNaN(sp) || sp < 0 || sp > 145) return;
-    fetch("/api/ssr", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: "setpoint=" + sp
-    }).then(function (res) {
-      if (res.ok) dirtyFields.delete("ssrSetpoint");
-    });
+var setpointTimer = null;
+setpointEl.addEventListener("input", function () {
+  clearTimeout(setpointTimer);
+  setpointTimer = setTimeout(function () {
+    var sp = parseFloat(setpointEl.value);
+    if (!(sp >= 0 && sp <= 145)) return;
+    post("/api/ssr", "setpoint=" + sp).then(function (res) { if (res.ok) dirty.delete("setpoint"); });
   }, 500);
 });
 
-pidApplyEl.addEventListener("click", function () {
-  var kp = parseFloat(pidKpEl.value);
-  var ki = parseFloat(pidKiEl.value);
-  var kd = parseFloat(pidKdEl.value);
-  var windowMs = parseInt(pidWindowEl.value);
-  var derivativeN = parseInt(pidDerivativeKEl.value);
-  var derivativeSource = pidDerivativeSourceEl.value;
-  var derivativeIntervalMs = parseInt(pidDerivativeIntervalEl.value);
-  var dcCap = parseFloat(pidDcCapEl.value);
-  var dcCapDisableSlope = parseFloat(pidDcCapDisableSlopeEl.value);
-  var dcCapDisableHoldMs = parseInt(pidDcCapDisableHoldEl.value);
-  var baselinePct = parseFloat(pidBaselineEl.value);
-  if (isNaN(baselinePct) || baselinePct < 0 || baselinePct > 50) return;
-  if (isNaN(kp) || isNaN(ki) || isNaN(kd) || isNaN(windowMs) || isNaN(derivativeN) || isNaN(derivativeIntervalMs) || isNaN(dcCap) ||
-      isNaN(dcCapDisableSlope) || isNaN(dcCapDisableHoldMs)) return;
-  if (kp < 0 || ki < 0 || kd < 0 || windowMs < 250 || derivativeN < 2 || derivativeN > 50 ||
-      derivativeIntervalMs < 0 || derivativeIntervalMs > 10000 || dcCap < 1 || dcCap > 100 ||
-      dcCapDisableSlope < -20 || dcCapDisableSlope > 0 || dcCapDisableHoldMs < 0 || dcCapDisableHoldMs > 60000) return;
-  fetch("/api/pid", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: "kp=" + kp + "&ki=" + ki + "&kd=" + kd + "&window_ms=" + windowMs +
-      "&derivative_k=" + derivativeN + "&derivative_source=" + derivativeSource +
-      "&derivative_interval_ms=" + derivativeIntervalMs + "&dc_cap_percent=" + dcCap +
-      "&dc_cap_disable_slope=" + dcCapDisableSlope + "&dc_cap_disable_hold_ms=" + dcCapDisableHoldMs +
-      "&baseline_pct=" + baselinePct
-  }).then(function (res) {
-    if (res.ok) {
-      ["pidKp", "pidKi", "pidKd", "pidWindow", "pidDerivativeK", "pidDerivativeSource", "pidDerivativeInterval", "pidDcCap",
-       "pidDcCapDisableSlope", "pidDcCapDisableHold", "pidBaseline"].forEach(function (id) {
-        dirtyFields.delete(id);
-      });
-    }
-  });
+$("pidReset").addEventListener("click", function () {
+  if (confirm("Clear the PID's accumulated integral/derivative memory? Tunings are kept.")) post("/api/pid", "reset=1");
 });
 
-sensorApplyEl.addEventListener("click", function () {
-  var sampleIntervalMs = parseInt(sensorSampleIntervalEl.value);
-  var medianWindow = parseInt(sensorMedianWindowEl.value);
-  if (isNaN(sampleIntervalMs) || isNaN(medianWindow)) return;
-  if (sampleIntervalMs < 20 || sampleIntervalMs > 1000 || medianWindow < 1 || medianWindow > 10) return;
-  fetch("/api/sensor", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: "sample_interval_ms=" + sampleIntervalMs + "&median_window=" + medianWindow
-  }).then(function (res) {
-    if (res.ok) {
-      dirtyFields.delete("sensorSampleInterval");
-      dirtyFields.delete("sensorMedianWindow");
-    }
-  });
-});
-
-pidResetEl.addEventListener("click", function () {
-  if (!confirm("Clear the PID's accumulated integral/derivative memory? Tunings are kept.")) return;
-  fetch("/api/pid", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: "reset=1"
-  });
-});
-
-// Matches the Window slider's max (600 s); older cached points are dropped.
-var MAX_HISTORY_MS = 600000;
-
-// Fetches only points newer than the cache's last timestamp and appends them.
-// The device reports its clock ("now"); if that is behind our last point it
-// rebooted (millis() restarted), so the cache is discarded and refilled.
-async function fetchHistory(url, cache) {
-  var since = cache && cache.length ? cache[cache.length - 1][0] : 0;
-  var res = await fetch(url + "?since=" + since);
-  if (!res.ok) throw new Error(res.statusText);
-  var data = await res.json();
-  var pts = data.points || [];
-  if (!cache || !cache.length || data.now < since) return pts;
-  cache = cache.concat(pts);
-  var cutoff = cache[cache.length - 1][0] - MAX_HISTORY_MS;
-  var firstKept = 0;
-  while (firstKept < cache.length && cache[firstKept][0] < cutoff) firstKept++;
-  return firstKept ? cache.slice(firstKept) : cache;
+function updateLatency(ms) {
+  if (ms === undefined) ms = $("sensorSampleInterval").value * $("sensorMedianWindow").value;
+  if (ms >= 0) $("sensorLatencyReadout").textContent = "≈ " + Math.round(ms) + "ms latency";
 }
+sensorForm.addEventListener("input", function () { updateLatency(); });
+
+// --- Charts ----------------------------------------------------------------
+function lineChart(id, datasets, scales) {
+  return new Chart($(id), {
+    type: "line",
+    data: {
+      labels: [],
+      datasets: datasets.map(function (d) {
+        return Object.assign({ data: [], borderWidth: 1.5, tension: 0, pointRadius: 0 }, d);
+      })
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      scales: Object.assign({ x: { ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } } }, scales)
+    }
+  });
+}
+
+var tempChart = lineChart("tempChart", [
+  // Lower `order` draws on top: noisy probe at the back, filtered in front.
+  { label: "Probe °C", borderColor: "#d97706", order: 3 },
+  { label: "Median °C", borderColor: "#3b82f6", order: 2 },
+  { label: "Filtered °C", borderColor: "#0f766e", borderWidth: 2, order: 1 },
+  { label: "Duty %", borderColor: "#9333ea", yAxisID: "yDuty", order: 4 },
+  // Smoothed pressure in deci-bar, so 9 bar sits at 90 on the duty axis.
+  { label: "Pressure dBar", borderColor: "#dc2626", borderWidth: 2, yAxisID: "yDuty", order: 0 }
+], {
+  // Declared first: datasets without a yAxisID use the first y scale.
+  y: { title: { display: true, text: "°C" } },
+  yDuty: { min: 0, max: 100, position: "right", grid: { drawOnChartArea: false }, title: { display: true, text: "Duty % / dBar" } }
+});
+
+var pidDiagChart = lineChart("pidDiagChart", [
+  { label: "Error °C", borderColor: "#dc2626", yAxisID: "yError" },
+  { label: "P term", borderColor: "#16a34a", yAxisID: "yTerms" },
+  { label: "I term", borderColor: "#d97706", yAxisID: "yTerms" },
+  { label: "D term", borderColor: "#2563eb", yAxisID: "yTerms" }
+], {
+  yError: { position: "left", title: { display: true, text: "Error °C" } },
+  yTerms: { position: "right", grid: { drawOnChartArea: false }, title: { display: true, text: "P / I / D terms (duty %)" } }
+});
+
+var pressureChart = lineChart("pressureChart", [
+  // Lower `order` draws on top: the average stays visible over the raw noise.
+  { label: "Raw bar", borderColor: "#2563eb", order: 3 },
+  { label: "Median bar", borderColor: "#7c3aed", borderWidth: 2, order: 2 },
+  { label: "Avg bar", borderColor: "#dc2626", borderWidth: 3, order: 1 }
+], {});
+
+// Points newer than the Window slider's span, ending at the newest point.
+function windowSlice(pts) {
+  var from = pts[pts.length - 1][0] - historyLenEl.value * 1000;
+  var i = 0;
+  while (pts[i][0] < from) i++;
+  return pts.slice(i);
+}
+
+// Sets the chart's x labels (seconds before the newest point) and one dataset
+// per column index in `cols`.
+function draw(chart, slice, cols) {
+  var last = slice[slice.length - 1][0];
+  chart.data.labels = slice.map(function (p) { return ((p[0] - last) / 1000).toFixed(1) + "s"; });
+  cols.forEach(function (c, i) { chart.data.datasets[i].data = slice.map(function (p) { return p[c]; }); });
+  chart.update("none");
+}
+
+function badge(id, text, cls) {
+  $(id).textContent = text;
+  $(id).className = "badge " + cls;
+}
+
+// Temperature points: [ts, probe, median, filtered, duty, error, p, i, d, pidEnabled, integratorEnabled]
+function renderTemp(pts) {
+  if (!pts.length) return;
+  var s = windowSlice(pts);
+  draw(tempChart, s, [1, 2, 3, 4]);
+  tempChart.data.datasets[4].data = deciBarAt(s);
+  tempChart.update("none");
+  draw(pidDiagChart, s, [5, 6, 7, 8]);
+  var p = s[s.length - 1];
+  var probes = s.map(function (q) { return q[1]; });
+  $("tempStatus").textContent =
+    "Probe " + p[1].toFixed(1) + " °C | Median " + p[2].toFixed(1) + " °C | Filtered " + p[3].toFixed(1) +
+    " °C | Window min " + Math.min.apply(null, probes).toFixed(1) + " / max " + Math.max.apply(null, probes).toFixed(1) + " °C";
+  $("pidDiagStatus").textContent =
+    "Error " + p[5].toFixed(2) + " °C | P " + p[6].toFixed(1) + " | I " + p[7].toFixed(1) + " | D " + p[8].toFixed(1);
+  $("meta").textContent = s.length + " points shown | " + historyLenEl.value + "s window | Uptime " + Math.round(p[0] / 1000) + "s";
+  badge("pidStatusLabel", p[9] ? "PID: ON" : "PID: OFF", p[9] ? "on" : "");
+  badge("integratorStatusLabel", p[10] ? "Integrator: ON" : "Integrator: OFF", p[10] ? "on" : "");
+}
+
+// Pressure points: [ts, bar, median]; adds a trailing time-window average as p[3].
+function averagePressure(pts) {
+  var winMs = Math.max(0.1, parseFloat(pressureAvgEl.value) || 1) * 1000;
+  var avg = [], start = 0, sum = 0;
+  for (var i = 0; i < pts.length; i++) {
+    sum += pts[i][1];
+    while (pts[i][0] - pts[start][0] > winMs) sum -= pts[start++][1];
+    avg.push([pts[i][0], pts[i][1], pts[i][2], sum / (i - start + 1)]);
+  }
+  return avg;
+}
+
+// Averaged pressure ×10 at each temperature point's time (both use the device
+// clock); null where there is no reading within the last second.
+function deciBarAt(tempSlice) {
+  var avg = averagePressure(pressurePts), i = -1;
+  return tempSlice.map(function (t) {
+    while (i + 1 < avg.length && avg[i + 1][0] <= t[0]) i++;
+    return i >= 0 && t[0] - avg[i][0] <= 1000 ? avg[i][3] * 10 : null;
+  });
+}
+
+function renderPressure(pts) {
+  if (!pts.length) return;
+  var avg = averagePressure(pts);
+  var s = windowSlice(avg);
+  draw(pressureChart, s, [1, 2, 3]);
+  var p = s[s.length - 1];
+  $("pressureStatus").textContent =
+    "Pressure " + p[1].toFixed(2) + " bar | Median " + p[2].toFixed(2) + " bar | Avg " + p[3].toFixed(2) + " bar";
+}
+
+var tempPts = [], pressurePts = [];
+
+historyLenEl.addEventListener("input", function () {
+  $("historyLenVal").textContent = historyLenEl.value;
+  renderTemp(tempPts);
+  renderPressure(pressurePts);
+});
+
+try { pressureAvgEl.value = localStorage.getItem("pressureAvgWindow") || pressureAvgEl.value; } catch (e) {}
+pressureAvgEl.addEventListener("input", function () {
+  try { localStorage.setItem("pressureAvgWindow", pressureAvgEl.value); } catch (e) {}
+  renderPressure(pressurePts);
+  renderTemp(tempPts);
+});
+
+// --- Polling ---------------------------------------------------------------
+var MAX_HISTORY_MS = 600000;  // the Window slider's max
+
+// Appends only points newer than the cache's last one. If the device clock
+// ("now") is behind that point, it rebooted: start the cache over.
+async function fetchHistory(url, cache) {
+  var since = cache.length ? cache[cache.length - 1][0] : 0;
+  var res = await fetch(url + "?since=" + since);
+  if (!res.ok) throw new Error(res.status);
+  var data = await res.json();
+  if (!cache.length || data.now < since) return data.points;
+  cache = cache.concat(data.points);
+  var from = cache[cache.length - 1][0] - MAX_HISTORY_MS, i = 0;
+  while (cache[i][0] < from) i++;
+  return i ? cache.slice(i) : cache;
+}
+
+async function getJson(url) {
+  var res = await fetch(url);
+  if (!res.ok) throw new Error(res.status);
+  return res.json();
+}
+
+var OFFLINE = "Can't reach the machine. Retrying; last readings stay on the charts.";
+var tick = 0;
 
 async function refresh() {
   try {
-    cachedTempPts = await fetchHistory("/api/temperature/history", cachedTempPts);
-    if (cachedTempPts.length > 0) {
-      renderTemp(cachedTempPts);
-      renderPidDiag(cachedTempPts);
-    } else {
-      tempStatusEl.textContent = "Collecting data…";
+    pressurePts = await fetchHistory("/api/pressure/history", pressurePts);
+    tempPts = await fetchHistory("/api/temperature/history", tempPts);
+    if (tempPts.length) renderTemp(tempPts); else $("tempStatus").textContent = "Collecting data…";
+
+    var ssr = await getJson("/api/ssr");
+    $("ssrIndicator").className = "ssr-dot" + (ssr.on ? " on" : "");
+    $("ssrLabel").textContent = ssr.over_temp ? "OVER-TEMP: heater off" : ssr.on ? "SSR on" : "SSR off";
+    $("ssrLabel").className = ssr.over_temp ? "strong alarm" : "strong";
+    fill({ elements: [setpointEl] }, ssr);
+
+    var pid = await getJson("/api/pid");
+    fill(pidForm, pid);
+    var onMs = Math.round(pid.output / 100 * pid.window_ms);
+    $("pidOutput").textContent = "PID " + pid.output.toFixed(1) + "% (" + onMs + " / " + pid.window_ms + " ms)";
+    badge("dcCapBypassLabel", pid.dc_cap_bypassed ? "Cap: BYPASSED" : "Cap: ACTIVE", pid.dc_cap_bypassed ? "warn" : "");
+    $("slopeReadout").textContent = "Slope: " + pid.slope_c_per_sec.toFixed(3) + "°C/s";
+
+    // Sensor settings only change from this page: poll them every ~5 s.
+    if (tick++ % 10 === 0) {
+      var sensor = await getJson("/api/sensor");
+      fill(sensorForm, sensor);
+      updateLatency(sensor.median_latency_ms);
     }
+
+    if (pressurePts.length) renderPressure(pressurePts); else $("pressureStatus").textContent = "Collecting data…";
   } catch (e) {
-    tempStatusEl.textContent = "API error: " + e.message;
-  }
-
-  try {
-    var ssrRes = await fetch("/api/ssr");
-    if (ssrRes.ok) {
-      var ssrData = await ssrRes.json();
-      updateSsrIndicator(ssrData.on, ssrData.pid_output);
-      if (ssrData.over_temp) ssrLabelEl.textContent = "OVER-TEMP: heater off";
-      if (isFresh(ssrSetpointEl, "ssrSetpoint")) {
-        ssrSetpointEl.value = ssrData.setpoint;
-      }
-    }
-  } catch (e) { /* non-fatal */ }
-
-  try {
-    var pidRes = await fetch("/api/pid");
-    if (pidRes.ok) {
-      var pidData = await pidRes.json();
-      if (isFresh(pidKpEl, "pidKp")) pidKpEl.value = pidData.kp.toFixed(3);
-      if (isFresh(pidKiEl, "pidKi")) pidKiEl.value = pidData.ki.toFixed(3);
-      if (isFresh(pidKdEl, "pidKd")) pidKdEl.value = pidData.kd.toFixed(3);
-      if (pidData.window_ms !== undefined) {
-        lastKnownWindowMs = pidData.window_ms;
-        if (isFresh(pidWindowEl, "pidWindow")) pidWindowEl.value = pidData.window_ms;
-      }
-      if (isFresh(pidDerivativeKEl, "pidDerivativeK") && pidData.derivative_k !== undefined) {
-        pidDerivativeKEl.value = pidData.derivative_k;
-      }
-      if (isFresh(pidDerivativeSourceEl, "pidDerivativeSource") && pidData.derivative_source !== undefined) {
-        pidDerivativeSourceEl.value = pidData.derivative_source;
-      }
-      if (isFresh(pidDerivativeIntervalEl, "pidDerivativeInterval") && pidData.derivative_interval_ms !== undefined) {
-        pidDerivativeIntervalEl.value = pidData.derivative_interval_ms;
-      }
-      if (isFresh(pidDcCapEl, "pidDcCap") && pidData.dc_cap_percent !== undefined) {
-        pidDcCapEl.value = pidData.dc_cap_percent;
-      }
-      if (isFresh(pidDcCapDisableSlopeEl, "pidDcCapDisableSlope") && pidData.dc_cap_disable_slope !== undefined) {
-        pidDcCapDisableSlopeEl.value = pidData.dc_cap_disable_slope;
-      }
-      if (isFresh(pidDcCapDisableHoldEl, "pidDcCapDisableHold") && pidData.dc_cap_disable_hold_ms !== undefined) {
-        pidDcCapDisableHoldEl.value = pidData.dc_cap_disable_hold_ms;
-      }
-      if (isFresh(pidBaselineEl, "pidBaseline") && pidData.baseline_pct !== undefined) {
-        pidBaselineEl.value = pidData.baseline_pct;
-      }
-      if (pidData.pid_enabled !== undefined && pidData.integrator_enabled !== undefined) {
-        updatePidStatusBadges(pidData.pid_enabled, pidData.integrator_enabled);
-      }
-      if (pidData.dc_cap_bypassed !== undefined) {
-        if (pidData.dc_cap_bypassed) {
-          dcCapBypassLabelEl.textContent = "Cap: BYPASSED";
-          dcCapBypassLabelEl.className = "pid-status-badge integrator-on";
-        } else {
-          dcCapBypassLabelEl.textContent = "Cap: ACTIVE";
-          dcCapBypassLabelEl.className = "pid-status-badge integrator-off";
-        }
-      }
-      if (pidData.slope_c_per_sec !== undefined) {
-        slopeReadoutEl.textContent = "Slope: " + pidData.slope_c_per_sec.toFixed(3) + "°C/s";
-      }
-    }
-  } catch (e) { /* non-fatal */ }
-
-  try {
-    var sensorRes = await fetch("/api/sensor");
-    if (sensorRes.ok) {
-      var sensorData = await sensorRes.json();
-      if (isFresh(sensorSampleIntervalEl, "sensorSampleInterval") && sensorData.sample_interval_ms !== undefined) {
-        sensorSampleIntervalEl.value = sensorData.sample_interval_ms;
-      }
-      if (isFresh(sensorMedianWindowEl, "sensorMedianWindow") && sensorData.median_window !== undefined) {
-        sensorMedianWindowEl.value = sensorData.median_window;
-      }
-      if (sensorData.median_latency_ms !== undefined) {
-        sensorLatencyReadoutEl.textContent = "≈ " + sensorData.median_latency_ms + "ms latency";
-      }
-    }
-  } catch (e) { /* non-fatal */ }
-
-  if (PRESSURE_ENABLED) {
-    try {
-      cachedPressurePts = await fetchHistory("/api/pressure/history", cachedPressurePts);
-      if (cachedPressurePts.length > 0) {
-        renderPressure(cachedPressurePts);
-      } else {
-        pressureStatusEl.textContent = "Collecting data…";
-      }
-    } catch (e) {
-      pressureStatusEl.textContent = "API error: " + e.message;
-    }
+    $("tempStatus").textContent = OFFLINE;
   }
 }
 
-refresh();
-setInterval(refresh, 500);
+// One request chain at a time (the ESP32 serves requests one by one), and
+// none while the tab is hidden.
+async function loop() {
+  if (!document.hidden) await refresh();
+  setTimeout(loop, 500);
+}
+loop();

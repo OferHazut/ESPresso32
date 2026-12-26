@@ -5,15 +5,15 @@
 
 #include "config/AppConfig.h"
 #include "control/ControlLock.h"
-#include "control/ReadyIndicator.h"
+#include "control/ReadyHysteresis.h"
 #include "control/SsrController.h"
 #include "sensing/PressureSensor.h"
 #include "sensing/TemperatureSensor.h"
 #include "server/TelemetryServer.h"
 
 namespace {
-// Pressure sensing/monitoring (sensor on ADC pin via 2/3 divider).
-constexpr bool kPressureEnabled = true;
+// "Ready" LED: on once the temperature has settled near setpoint (see ReadyHysteresis).
+constexpr int kReadyLedPin = 2;
 
 // Watchdog settings.
 constexpr int kTaskWdtTimeoutSec = 8;
@@ -28,7 +28,7 @@ AppConfig gConfig;
 std::unique_ptr<TemperatureSensor> gTemperatureSensor;
 std::unique_ptr<PressureSensor> gPressureSensor;
 std::unique_ptr<SsrController> gSsrController;
-std::unique_ptr<ReadyIndicator> gReadyIndicator;
+ReadyHysteresis gReady;
 std::unique_ptr<TelemetryServer> gTelemetryServer;
 unsigned long gPidStuckSinceMs = 0;
 }  // namespace
@@ -90,30 +90,17 @@ void setup() {
                 gConfig.pid.kp, gConfig.pid.ki, gConfig.pid.kd, gConfig.pid.derivativeN,
                 gConfig.pid.derivativeSource.c_str(), gConfig.pid.derivativeIntervalMs, gConfig.pid.dcCapPercent);
 
-  Serial.println("INFO: Initializing ready indicator");
-  gReadyIndicator.reset(new ReadyIndicator());
-  gReadyIndicator->begin();
+  pinMode(kReadyLedPin, OUTPUT);
+  digitalWrite(kReadyLedPin, LOW);
 
-  // Constructed unconditionally — TelemetryServer holds a reference to it —
-  // but only initialized/sampled when kPressureEnabled is true.
   gPressureSensor.reset(new PressureSensor(gConfig.pressure.adcPin,
                                            gConfig.pressure.sampleIntervalMs,
                                            gConfig.pressure.medianWindow,
                                            gConfig.pressure.maxBar,
                                            gConfig.pressure.dividerRatio));
 
-  if (kPressureEnabled) {
-    Serial.println("INFO: Initializing pressure sensor");
-    if (!gPressureSensor->begin()) {
-      Serial.println("ERROR: Pressure sensor initialization failed");
-      while (true) {
-        delay(50);
-      }
-    }
-    Serial.println("INFO: Pressure sensor initialized");
-  } else {
-    Serial.println("INFO: Pressure sensor disabled (kPressureEnabled = false)");
-  }
+  gPressureSensor->begin();
+  Serial.println("INFO: Pressure sensor initialized");
 
   // Start control before WiFi so the heater is regulated during the (up to
   // 20 s) connect.
@@ -121,20 +108,15 @@ void setup() {
                           nullptr, ARDUINO_RUNNING_CORE);
   Serial.println("INFO: Control task started");
 
-  if (gConfig.server.enabled) {
-    gTelemetryServer.reset(new TelemetryServer(gConfig.wifi.ssid.c_str(),
-                                               gConfig.wifi.password.c_str(),
-                                               gConfig.wifi.hostname.c_str(),
-                                               gConfig.server.port,
-                                               *gTemperatureSensor,
-                                               *gPressureSensor,
-                                               *gSsrController,
-                                               gConfig));
-    Serial.println("INFO: Starting telemetry server");
-    gTelemetryServer->begin();
-  } else {
-    Serial.println("INFO: Telemetry server disabled by configuration");
-  }
+  gTelemetryServer.reset(new TelemetryServer(gConfig.wifi.ssid.c_str(),
+                                             gConfig.wifi.password.c_str(),
+                                             gConfig.wifi.hostname.c_str(),
+                                             *gTemperatureSensor,
+                                             *gPressureSensor,
+                                             *gSsrController,
+                                             gConfig));
+  Serial.println("INFO: Starting telemetry server");
+  gTelemetryServer->begin();
 }
 
 // Runs every kControlPeriodMs on its own task, pinned to the Arduino core
@@ -151,10 +133,8 @@ void controlTask(void*) {
       const bool valid = gTemperatureSensor->telemetry().valid;
       const float filteredC = valid ? gTemperatureSensor->lastFilteredC() : NAN;
       gSsrController->update(filteredC, gTemperatureSensor->lastProbeC(), newSample, now);
-      gReadyIndicator->update(filteredC, gSsrController->setpoint(), now);
-      if (kPressureEnabled) {
-        gPressureSensor->update(now);
-      }
+      digitalWrite(kReadyLedPin, gReady.update(filteredC, gSsrController->setpoint(), now) ? HIGH : LOW);
+      gPressureSensor->update(now);
 
       const auto& telemetry = gTemperatureSensor->telemetry();
       if (telemetry.valid && !std::isnan(telemetry.filteredC) &&

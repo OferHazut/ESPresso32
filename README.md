@@ -26,7 +26,7 @@ Firmware for an ESP32-S3-based PID temperature controller for an espresso machin
 
 - `src/main.cpp` — setup/loop, wiring the modules below together, plus a watchdog and a stuck-PID auto-restart safeguard.
 - `include/config`, `src/config` — `AppConfig`: default settings and the `config.yaml` loader/saver.
-- `include/control`, `src/control` — control logic: `PidController`, `LinearDerivativeFilter`, `SsrController` (PID + duty cycle → SSR pin), `DcCapOverride` (bypass the duty cycle cap on fast temperature drops), `ReadyHysteresis`/`ReadyIndicator` (ready-LED state machine).
+- `include/control`, `src/control` — control logic: `PidController`, `LinearDerivativeFilter`, `SsrController` (PID + duty cycle → SSR pin), `DcCapOverride` (bypass the duty cycle cap on fast temperature drops), `ReadyHysteresis` (ready-LED state machine).
 - `include/sensing`, `src/sensing` — `TemperatureSensor` (MAX31855) and `PressureSensor` (analog transducer), both built on a shared `SensingBase` sampling/median-filter helper.
 - `include/models` — plain telemetry structs (`TemperatureTelemetry`, `PressureTelemetry`).
 - `include/server`, `src/server` — `TelemetryServer`: WiFi connection, HTTP server, JSON/CSV APIs, and in-memory history ring buffers.

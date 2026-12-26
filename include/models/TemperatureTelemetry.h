@@ -6,7 +6,6 @@ struct TemperatureTelemetry {
   unsigned long timestamp = 0;
   float probeC = NAN;
   float internalC = NAN;
-  float compensatedC = NAN;
   float medianC = NAN;
   float filteredC = NAN;  // EMA-smoothed physical estimate
   int sampleCount = 0;

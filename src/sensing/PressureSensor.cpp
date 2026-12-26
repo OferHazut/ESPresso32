@@ -15,11 +15,10 @@ PressureSensor::PressureSensor(int adcPin,
       hasReportedReady_(false),
       readCount_(0) {}
 
-bool PressureSensor::begin() {
+void PressureSensor::begin() {
   analogReadResolution(12);
   analogSetAttenuation(ADC_11db);  // full 0–3.3 V range
   pinMode(adcPin_, INPUT);
-  return true;
 }
 
 const PressureTelemetry& PressureSensor::telemetry() const { return latest_; }

@@ -16,11 +16,6 @@ class AppConfig {
     String hostname = "esp-temp-monitor";
   };
 
-  struct ServerConfig {
-    uint16_t port = 80;
-    bool enabled = true;
-  };
-
   struct TemperatureConfig {
     int clkPin = TemperatureSensor::kDefaultClkPin;
     int csPin = TemperatureSensor::kDefaultCsPin;
@@ -69,7 +64,6 @@ class AppConfig {
   bool saveToYaml(const char* path = "/config.yaml");
 
   WifiConfig wifi;
-  ServerConfig server;
   TemperatureConfig temperature;
   PressureConfig pressure;
   SsrConfig ssr;

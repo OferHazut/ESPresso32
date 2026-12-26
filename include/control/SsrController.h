@@ -44,6 +44,13 @@ class SsrController {
   // NaN `filteredTempC` forces the SSR off immediately, every loop.
   void update(float filteredTempC, float rawTempC, bool hasNewSample, unsigned long nowMs);
 
+  // Heater off until reboot (used while an OTA update is being flashed).
+  void disable() {
+    disabled_ = true;
+    on_ = false;
+    digitalWrite(pin_, LOW);
+  }
+
   bool isOn() const { return on_; }
   bool isOverTemp() const { return overTemp_; }
   float setpoint() const { return setpointC_; }
@@ -124,4 +131,5 @@ class SsrController {
   float dcCapPercent_ = kDefaultDcCapPercent;
   DcCapOverride dcCapOverride_;
   bool overTemp_ = false;
+  bool disabled_ = false;
 };

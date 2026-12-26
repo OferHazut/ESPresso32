@@ -41,7 +41,6 @@ class TelemetryServer {
   TelemetryServer(const char* ssid,
                   const char* password,
                   const char* hostname,
-                  uint16_t port,
                   TemperatureSensor& temperatureSensor,
                   PressureSensor& pressureSensor,
                   SsrController& ssrController,
@@ -55,9 +54,6 @@ class TelemetryServer {
  private:
   bool startWiFi();
   bool beginFileSystem();
-  void handleRoot();
-  void handleStyles();
-  void handleScript();
   void handleTemperatureApi();
   void handleTemperatureHistory();
   void handleTemperatureHistoryCsv();
@@ -67,7 +63,9 @@ class TelemetryServer {
   void handlePidApi();
   void handleSensorApi();
   void handleNotFound();
-  void serveFile(const char* path, const char* contentType);
+  template <typename Format>
+  void streamRing(int count, int head, Format format);
+  int formatTempRow(char* buf, size_t size, const char* fmt, const char* prefix, int idx);
   unsigned long sinceArg();
   template <typename TimestampAt>
   int countNewerThan(unsigned long since, int count, int head, TimestampAt timestampAt, int maxCount);

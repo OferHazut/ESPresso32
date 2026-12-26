@@ -17,6 +17,7 @@ void SsrController::begin() {
 }
 
 void SsrController::update(float filteredTempC, float rawTempC, bool hasNewSample, unsigned long nowMs) {
+  if (disabled_) return;
   if (std::isnan(filteredTempC)) {
     if (on_) {
       on_ = false;

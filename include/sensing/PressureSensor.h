@@ -25,7 +25,7 @@ class PressureSensor : public BaseSensor {
                  float maxBar = kDefaultMaxBar,
                  float dividerRatio = kDefaultDividerRatio);
 
-  bool begin();
+  void begin();
   const PressureTelemetry& telemetry() const;
 
  protected:

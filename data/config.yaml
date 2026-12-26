@@ -3,10 +3,6 @@ wifi:
   password: "YOUR_WIFI_PASSWORD"
   hostname: "esp-temp-monitor"
 
-server:
-  port: 80
-  enabled: true
-
 temperature:
   clk_pin: 11
   cs_pin: 12
@@ -28,9 +24,9 @@ ssr:
   setpoint_c: 105.0
 
 pid:
-  kp: 8.5
-  ki: 0.04
-  kd: 120.0
+  kp: 6.0
+  ki: 0.03
+  kd: 110.0
   window_ms: 3000
   derivative_k: 15
   derivative_source: "filtered"
@@ -38,4 +34,4 @@ pid:
   derivative_interval_ms: 1000
   dc_cap_disable_slope: -1.00
   dc_cap_disable_hold_ms: 3000
-  baseline_pct: 5.0
+  baseline_pct: 7.0

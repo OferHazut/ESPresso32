@@ -13,17 +13,20 @@ class ReadyHysteresis {
   static constexpr float kReadyBandC = 1.0f;
   static constexpr float kOffBandC = 2.0f;
   static constexpr unsigned long kReadyHoldMs = 5000;
+  static constexpr unsigned long kDropoutMs = 1000;
 
   // Feeds a new sample and returns the updated ready state. A NaN
-  // temperature is treated as out of range: it resets the hold timer and
-  // turns ready off.
+  // temperature (failed sensor read) is ignored for up to kDropoutMs after the
+  // last good one; longer than that resets the hold timer and turns ready off.
   bool update(float filteredC, float setpointC, unsigned long nowMs) {
     if (std::isnan(filteredC)) {
+      if (nowMs - lastGoodMs_ <= kDropoutMs) return ready_;
       inBand_ = false;
       ready_ = false;
       return ready_;
     }
 
+    lastGoodMs_ = nowMs;
     const float diff = std::fabs(filteredC - setpointC);
     if (diff <= kReadyBandC) {
       if (!inBand_) {
@@ -48,4 +51,5 @@ class ReadyHysteresis {
   bool ready_ = false;
   bool inBand_ = false;
   unsigned long bandEnteredMs_ = 0;
+  unsigned long lastGoodMs_ = 0;
 };

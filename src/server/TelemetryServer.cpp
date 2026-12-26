@@ -1,5 +1,6 @@
 #include "server/TelemetryServer.h"
 
+#include <ArduinoOTA.h>
 #include <FS.h>
 #include <SPIFFS.h>
 #include <WiFi.h>
@@ -8,13 +9,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <esp_heap_caps.h>
+#include <esp_task_wdt.h>
 
 #include "control/ControlLock.h"
 
 TelemetryServer::TelemetryServer(const char* ssid,
                                  const char* password,
                                  const char* hostname,
-                                 uint16_t port,
                                  TemperatureSensor& temperatureSensor,
                                  PressureSensor& pressureSensor,
                                  SsrController& ssrController,
@@ -27,7 +28,7 @@ TelemetryServer::TelemetryServer(const char* ssid,
       pressureSensor_(pressureSensor),
       ssr_(ssrController),
       config_(config),
-      server_(port) {
+      server_(80) {
   history_ = static_cast<TelemetryPoint*>(
       heap_caps_malloc(kHistorySize * sizeof(TelemetryPoint), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   pressureHistory_ = static_cast<PressurePoint*>(
@@ -56,9 +57,11 @@ void TelemetryServer::begin() {
     return;
   }
 
-  server_.on("/", HTTP_GET, [this]() { handleRoot(); });
-  server_.on("/styles.css", HTTP_GET, [this]() { handleStyles(); });
-  server_.on("/app.js", HTTP_GET, [this]() { handleScript(); });
+  // Only the page's own files: serving all of SPIFFS would expose
+  // /config.yaml, WiFi password included.
+  server_.serveStatic("/", SPIFFS, "/index.html");
+  server_.serveStatic("/app.js", SPIFFS, "/app.js");
+  server_.serveStatic("/styles.css", SPIFFS, "/styles.css");
   server_.on("/api/temperature", HTTP_GET, [this]() { handleTemperatureApi(); });
   server_.on("/api/temperature/history", HTTP_GET, [this]() { handleTemperatureHistory(); });
   server_.on("/api/temperature/history.csv", HTTP_GET, [this]() { handleTemperatureHistoryCsv(); });
@@ -73,9 +76,25 @@ void TelemetryServer::begin() {
   server_.onNotFound([this]() { handleNotFound(); });
   server_.begin();
   Serial.println("INFO: HTTP server started");
+
+  // Password-protected with the WiFi password: anyone who can flash this
+  // controls a mains heater.
+  ArduinoOTA.setHostname(hostname_);
+  ArduinoOTA.setPassword(password_);
+  ArduinoOTA.onStart([this]() {
+    ControlLock lock;
+    ssr_.disable();
+    if (ArduinoOTA.getCommand() == U_SPIFFS) SPIFFS.end();
+  });
+  ArduinoOTA.onProgress([](unsigned int, unsigned int) { esp_task_wdt_reset(); });
+  ArduinoOTA.onError([](ota_error_t) { ESP.restart(); });  // restores heater control
+  ArduinoOTA.begin();
 }
 
-void TelemetryServer::handleClient() { server_.handleClient(); }
+void TelemetryServer::handleClient() {
+  ArduinoOTA.handle();
+  server_.handleClient();
+}
 
 bool TelemetryServer::startWiFi() {
   static const unsigned long kConnectTimeoutMs = 20000;
@@ -111,42 +130,17 @@ bool TelemetryServer::beginFileSystem() {
   return false;
 }
 
-void TelemetryServer::handleRoot() {
-  if (!fsMounted_) {
-    server_.send(503, "text/plain", "SPIFFS not mounted. Upload filesystem image.");
-    return;
-  }
-  serveFile("/index.html", "text/html");
-}
-
-void TelemetryServer::handleStyles() {
-  if (!fsMounted_) {
-    server_.send(503, "text/plain", "SPIFFS not mounted. Upload filesystem image.");
-    return;
-  }
-  serveFile("/styles.css", "text/css");
-}
-
-void TelemetryServer::handleScript() {
-  if (!fsMounted_) {
-    server_.send(503, "text/plain", "SPIFFS not mounted. Upload filesystem image.");
-    return;
-  }
-  serveFile("/app.js", "application/javascript");
-}
-
 void TelemetryServer::handleTemperatureApi() {
   const TemperatureTelemetry& t = sensor_.telemetry();
 
   char payload[220];
   const int length = snprintf(payload,
                               sizeof(payload),
-                              "{\"timestamp\":%lu,\"probe\":%.2f,\"internal\":%.2f,\"compensated\":%.2f,"
+                              "{\"timestamp\":%lu,\"probe\":%.2f,\"internal\":%.2f,"
                               "\"median\":%.2f,\"count\":%d,\"valid\":%s,\"fault\":%u}",
                               t.timestamp,
                               t.probeC,
                               t.internalC,
-                              t.compensatedC,
                               t.medianC,
                               t.sampleCount,
                               t.valid ? "true" : "false",
@@ -198,6 +192,28 @@ int TelemetryServer::countNewerThan(unsigned long since, int count, int head,
   return n;
 }
 
+// Streams the `count` newest ring-buffer rows (oldest first) in ~2 KB
+// chunks; format(buf, size, index, first) writes one row.
+template <typename Format>
+void TelemetryServer::streamRing(int count, int head, Format format) {
+  char batch[2048];
+  int pos = 0;
+  for (int i = 0; i < count; i++) {
+    pos += format(batch + pos, sizeof(batch) - pos, (head - count + i + kHistorySize) % kHistorySize, i == 0);
+    if (pos > static_cast<int>(sizeof(batch)) - 160 || i == count - 1) {
+      server_.sendContent(batch, pos);
+      pos = 0;
+    }
+  }
+}
+
+int TelemetryServer::formatTempRow(char* buf, size_t size, const char* fmt, const char* prefix, int idx) {
+  const TelemetryPoint& h = history_[idx];
+  return snprintf(buf, size, fmt, prefix, h.timestamp, h.probeC, h.medianC, h.filteredC, h.dutyPercent,
+                  h.error, h.pTerm, h.iTerm, h.dTerm,
+                  h.pidEnabled ? "true" : "false", h.integratorEnabled ? "true" : "false");
+}
+
 void TelemetryServer::handleTemperatureHistory() {
   server_.setContentLength(CONTENT_LENGTH_UNKNOWN);
   server_.send(200, "application/json", "");
@@ -210,30 +226,9 @@ void TelemetryServer::handleTemperatureHistory() {
   const int count = countNewerThan(sinceArg(), historyCount_, historyHead_,
                                    [this](int i) { return history_[i].timestamp; },
                                    kMaxHistoryPointsPerResponse);
-  const int start = (historyHead_ - count + kHistorySize) % kHistorySize;
-  char batch[2048];
-  int pos = 0;
-
-  for (int i = 0; i < count; i++) {
-    const int idx = (start + i) % kHistorySize;
-    pos += snprintf(batch + pos, sizeof(batch) - pos, "%s[%lu,%.2f,%.2f,%.2f,%.1f,%.2f,%.1f,%.1f,%.1f,%s,%s]",
-                    i > 0 ? "," : "",
-                    history_[idx].timestamp,
-                    history_[idx].probeC,
-                    history_[idx].medianC,
-                    history_[idx].filteredC,
-                    history_[idx].dutyPercent,
-                    history_[idx].error,
-                    history_[idx].pTerm,
-                    history_[idx].iTerm,
-                    history_[idx].dTerm,
-                    history_[idx].pidEnabled ? "true" : "false",
-                    history_[idx].integratorEnabled ? "true" : "false");
-    if (pos > static_cast<int>(sizeof(batch)) - 80 || i == count - 1) {
-      server_.sendContent(batch, pos);
-      pos = 0;
-    }
-  }
+  streamRing(count, historyHead_, [this](char* buf, size_t size, int idx, bool first) {
+    return formatTempRow(buf, size, "%s[%lu,%.2f,%.2f,%.2f,%.1f,%.2f,%.1f,%.1f,%.1f,%s,%s]", first ? "" : ",", idx);
+  });
 
   server_.sendContent("]}");
   server_.sendContent("");  // end chunked transfer
@@ -244,31 +239,9 @@ void TelemetryServer::handleTemperatureHistoryCsv() {
   server_.setContentLength(CONTENT_LENGTH_UNKNOWN);
   server_.send(200, "text/csv", "");
   server_.sendContent("timestamp_ms,probe_c,median_c,filtered_c,duty_pct,error_c,p_term,i_term,d_term,pid_enabled,integrator_enabled\n");
-
-  const int start = (historyCount_ < kHistorySize) ? 0 : historyHead_;
-  char batch[2048];
-  int pos = 0;
-
-  for (int i = 0; i < historyCount_; i++) {
-    const int idx = (start + i) % kHistorySize;
-    pos += snprintf(batch + pos, sizeof(batch) - pos, "%lu,%.2f,%.2f,%.2f,%.1f,%.2f,%.1f,%.1f,%.1f,%s,%s\n",
-                    history_[idx].timestamp,
-                    history_[idx].probeC,
-                    history_[idx].medianC,
-                    history_[idx].filteredC,
-                    history_[idx].dutyPercent,
-                    history_[idx].error,
-                    history_[idx].pTerm,
-                    history_[idx].iTerm,
-                    history_[idx].dTerm,
-                    history_[idx].pidEnabled ? "true" : "false",
-                    history_[idx].integratorEnabled ? "true" : "false");
-    if (pos > static_cast<int>(sizeof(batch)) - 64 || i == historyCount_ - 1) {
-      server_.sendContent(batch, pos);
-      pos = 0;
-    }
-  }
-
+  streamRing(historyCount_, historyHead_, [this](char* buf, size_t size, int idx, bool) {
+    return formatTempRow(buf, size, "%s%lu,%.2f,%.2f,%.2f,%.1f,%.2f,%.1f,%.1f,%.1f,%s,%s\n", "", idx);
+  });
   server_.sendContent("");  // end chunked transfer
 }
 
@@ -305,22 +278,10 @@ void TelemetryServer::handlePressureHistory() {
   const int count = countNewerThan(sinceArg(), pressureHistoryCount_, pressureHistoryHead_,
                                    [this](int i) { return pressureHistory_[i].timestamp; },
                                    kHistorySize);
-  const int start = (pressureHistoryHead_ - count + kHistorySize) % kHistorySize;
-  char batch[2048];
-  int pos = 0;
-
-  for (int i = 0; i < count; i++) {
-    const int idx = (start + i) % kHistorySize;
-    pos += snprintf(batch + pos, sizeof(batch) - pos, "%s[%lu,%.2f,%.2f]",
-                    i > 0 ? "," : "",
-                    pressureHistory_[idx].timestamp,
-                    pressureHistory_[idx].bar,
-                    pressureHistory_[idx].medianBar);
-    if (pos > static_cast<int>(sizeof(batch)) - 80 || i == count - 1) {
-      server_.sendContent(batch, pos);
-      pos = 0;
-    }
-  }
+  streamRing(count, pressureHistoryHead_, [this](char* buf, size_t size, int idx, bool first) {
+    const PressurePoint& p = pressureHistory_[idx];
+    return snprintf(buf, size, "%s[%lu,%.2f,%.2f]", first ? "" : ",", p.timestamp, p.bar, p.medianBar);
+  });
 
   server_.sendContent("]}");
   server_.sendContent("");  // end chunked transfer
@@ -512,21 +473,5 @@ void TelemetryServer::handleSensorApi() {
 }
 
 void TelemetryServer::handleNotFound() {
-  server_.send(404, "text/plain", "Not found");
-}
-
-void TelemetryServer::serveFile(const char* path, const char* contentType) {
-  if (!fsMounted_) {
-    server_.send(503, "text/plain", "SPIFFS not mounted. Upload filesystem image.");
-    return;
-  }
-
-  File file = SPIFFS.open(path, FILE_READ);
-  if (!file || file.isDirectory()) {
-    server_.send(404, "text/plain", "Asset not found");
-    return;
-  }
-
-  server_.streamFile(file, contentType);
-  file.close();
+  server_.send(404, "text/plain", fsMounted_ ? "Not found" : "Not found. SPIFFS isn't mounted: upload the filesystem image.");
 }

@@ -52,25 +52,12 @@ class MedianFilter {
       return NAN;
     }
 
-    float sorted[kMaxCapacity];
-    for (int i = 0; i < count_; ++i) {
-      sorted[i] = values_[i];
-    }
-
-    for (int i = 0; i < count_ - 1; ++i) {
-      for (int j = 0; j < count_ - i - 1; ++j) {
-        if (sorted[j] > sorted[j + 1]) {
-          float temp = sorted[j];
-          sorted[j] = sorted[j + 1];
-          sorted[j + 1] = temp;
-        }
-      }
-    }
-
-    if (count_ % 2 == 0) {
-      return (sorted[count_ / 2 - 1] + sorted[count_ / 2]) / 2.0f;
-    }
-    return sorted[count_ / 2];
+    float v[kMaxCapacity];
+    std::copy(values_, values_ + count_, v);
+    float* mid = v + count_ / 2;
+    std::nth_element(v, mid, v + count_);
+    // Even count: average with the largest of the lower half.
+    return (count_ % 2) ? *mid : (*mid + *std::max_element(v, mid)) / 2.0f;
   }
 
   int count() const { return count_; }
