@@ -13,6 +13,8 @@ Firmware for an ESP32-S3-based PID temperature controller for an espresso machin
 </p>
 <p align="center"><em>Warmup stages on the live dashboard: initial heating (PID off), approach to setpoint (integrator off), and full PID control once at temperature.</em></p>
 
+> **Warning:** this project involves mains voltage. Build it at your own risk.
+
 ## What it does
 
 - Reads boiler temperature from a MAX31855 thermocouple amplifier.
@@ -173,3 +175,7 @@ Use PTFE tape on the threaded joints, and check for leaks with a blind basket be
   <img src="images/first_temperature_demo.jpeg" alt="Bench setup during early development, first live temperature chart" width="400">
 </p>
 <p align="center"><em>Fitting the thermocouple, SSR wiring, and boiler insulation; early bench testing with the first live temperature readout.</em></p>
+
+## License
+
+Copyright (C) 2026 OferHazut. Licensed under the [GNU GPL v3.0](LICENSE) or later, without any warranty.
